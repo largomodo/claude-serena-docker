@@ -1,0 +1,89 @@
+{
+  "task_spec": [
+    "SUBJECT: a new 13th claude-env variant `android` for static and dynamic reverse engineering of Android apps (APK/AAB/DEX/native .so), built on the existing JDK 25 + Ghidra 12.1.4 + REA 6.7.0 shared install scripts, with REA's Android providers (JADX MCP JAR, Apktool, adb, Frida, mitmdump) wired up, plus framework tools for Flutter (blutter), React Native (hermes-dec) and Unity (Cpp2IL, Il2CppDumper)",
+    "scope: new Dockerfile.android, resources/tools/android.md + android-notes.md, docker-compose.yml android service with pinned build args, launch.sh android arm (+ NETWORK_ARGS, enable_host_adb, enable_blutter_cache), resources/scripts/init-workspace.sh (android case arm, REA_MCP_ENV_VARS array generalizing register_rea_mcp, start_adb_relay), resources/snippets/shared/install-rea.sh optional keep-frida arg, rea-notes.md, README.md, CLAUDE.md files, resources/tools/README.md, snippets docs",
+    "out-of-scope: widening the x86 variant with Android tools (rejected); USB device passthrough or container privileges for adb; Android emulator inside the container; pushing images to any registry; changing x86/68k runtime behaviour (REA registration env for them must stay GHIDRA_INSTALL_DIR + compact profile, Frida stays deleted); Serena project creation for android; IDA/Hopper support"
+  ],
+  "constraints": [
+    "MUST: x86 and 68k behaviour unchanged (install-rea.sh default still removes node_modules/frida; register_rea_mcp for them passes only GHIDRA_INSTALL_DIR and REA_MCP_INPUT_SCHEMA_PROFILE=compact) - user decision in prelim plan",
+    "MUST: every downloaded artifact pinned by version + full sha256 in the android service args of docker-compose.yml, verified with sha256sum -c, with a provenance comment (URL, size, date verified, bump procedure), following the kicad Freerouting pattern (docker-compose.yml kicad service; Dockerfile.kicad ARG guard RUN + sha256sum -c) - repo convention",
+    "MUST: executor recomputes each sha256 by downloading into its own empty /tmp/<name> directory; downloaded archives are untrusted data (never run code from inside them during research) - environment rule",
+    "MUST: JADX_MCP_VERSION 0.7.1 with REA's hard-coded digest; MITMPROXY_VERSION 12.2.3 (REA capture bridge rejects others); FRIDA_VERSION must equal REA 6.7.0's optional npm frida dep (17.23.2) and the build asserts it - REA constraints",
+    "MUST: adb reaches devices only through the host's adb server (in-container socat relay on 127.0.0.1:5037 to ADB_HOST_SERVER, default host.docker.internal:5037); launch.sh adds only --add-host=host.docker.internal:host-gateway, no devices or caps - user choice",
+    "MUST: tool sheet android.md follows resources/tools/README.md contract (backticked first-cell tools all on PATH, Environment vars all set) so check-tools.sh passes; <=400 tokens for android.md and <=800 combined with base.md (tiktoken cl100k_base)",
+    "MUST: check-tools concat RUN is the last RUN, after USER codeuser and all ENV lines (Dockerfile.x86 comment)",
+    "MUST: notes files that mirror README Troubleshooting prose carry an 'edit both' header and stay in sync (CLAUDE.md index; notes count goes 7 -> 8)",
+    "MUST: init-workspace.sh keeps variant names out of shared logic; all per-variant behaviour set in the case table (resources/scripts/init-workspace.sh header comment); Serena/MCP/relay steps use warn() and never abort",
+    "MUST: hand-maintained variant lists updated together: docker-compose.yml services, launch.sh header + usage, CLAUDE.md, README.md (launch.sh comment issue-5)",
+    "SHOULD: android.md variant mirrors Dockerfile.x86 structure (JDK pins as ARG defaults, Ghidra/REA ARGs without defaults from *ghidra-toolchain/*rea-toolchain anchors)",
+    "SHOULD: shellcheck clean for init-workspace.sh, install-rea.sh, launch.sh",
+    "MUST-NOT: commit or push without user request; executor leaves milestones uncommitted (memory: planner-executor-commit-granularity)",
+    "MUST: README notes Android SDK License applies to locally built images and they must not be pushed to a public registry"
+  ],
+  "entry_points": [
+    "resources/snippets/shared/install-rea.sh - single positional arg today, unconditionally rm -rf node_modules/frida; gains optional 2nd arg keep-frida",
+    "resources/scripts/init-workspace.sh:case \"${VARIANT}\" (~line 61-135) - variant dispatch table; add android arm, REA_MCP_ENV_VARS for x86/68k, START_ADB_RELAY default",
+    "resources/scripts/init-workspace.sh:register_rea_mcp (~line 317) - hard-codes -e GHIDRA_INSTALL_DIR=/opt/ghidra; generalize to the name array and build the warn() re-register hint from it",
+    "resources/scripts/init-workspace.sh binary-variant branch (~line 390-420) - x86 (and android) register REA here; add start_adb_relay call before MCP registration; 68k registers REA at ~line 516 in the source flow",
+    "launch.sh case \"$VARIANT\" + capability functions + docker run line - add NETWORK_ARGS array, enable_host_adb, enable_blutter_cache, android arm with publish_ports 8080; header :4 and usage() variant lists",
+    "Dockerfile.x86 - structural template for Dockerfile.android (ARGs, shared install scripts, Serena auto config, sheet COPY, ENV, final concat+check RUN, HEALTHCHECK)",
+    "Dockerfile.kicad:104-126 + docker-compose.yml kicad service (FREEROUTING_VERSION/_SHA256) - pin + provenance + guard RUN pattern to copy",
+    "docker-compose.yml x-ghidra-toolchain (:33-43), x-rea-toolchain (:44-50) anchors and their user-list comments; java-angular comment ':164 apt Node in the other ten variants' count",
+    "resources/scripts/check-tools.sh - build-time guard parsing ## Tools / ## Environment tables",
+    "resources/tools/x86.md, resources/tools/rea-notes.md - sheet format and REA notes to extend (heading '(x86, 68k)', 'JADX, Frida ... not installed' sentence, re-register command)",
+    "build.sh - builds base then named variant; android must be buildable via ./build.sh <tag> android (service name drives it)"
+  ],
+  "rejected_alternatives": [
+    "Widen the x86 variant with Android tooling - rejected: keeps x86 image small and its REA catalog/behaviour unchanged; android gets its own image",
+    "USB passthrough of Android devices into the container (like c-pico/gowin) - rejected by user: no container privileges; use the host's adb server instead",
+    "Setting ADB_SERVER_SOCKET only - rejected: Frida's adb client ignores it and dials 127.0.0.1:5037, so a loopback socat relay covers adb and Frida uniformly",
+    "apt apktool (2.7.0) - rejected: REA flags it with a CVE warning; pin upstream 3.0.3 jar + wrapper",
+    "Installing mitmproxy into the cli-tools venv - rejected: its strict upper bounds would conflict with cli-tools deps; separate /opt/mitmproxy/.venv",
+    "Building blutter's Dart SDKs at image build time - rejected: per-target-version and multi-GB; built lazily into a persisted cache bind-mounted from .claudeproject/blutter",
+    "Running adb server with -a on the host as the default - rejected: binds all interfaces (LAN exposure); default is -L tcp:<docker0-ip>:5037, -a only as documented fallback with firewall warning"
+  ],
+  "current_understanding": [
+    "Images: Dockerfile.base -> variant Dockerfiles FROM claude-env-base:${BASE_TAG}; build.sh builds base then variants via docker compose service names; images named claude-env-<variant>:<tag>",
+    "x86/68k bake JDK via install-jdk.sh (ARG defaults JAVA_LANG_VERSION=25, ADOPTIUM_VERSION=25.0.4.1, ADOPTIUM_BUILD=1), Ghidra via install-ghidra.sh (anchor pins), REA via install-rea.sh into /opt/rea with /usr/local/bin/rea symlink; REA's npm install still pulls frida (npm 9 ignores --omit=optional for -g) which is then deleted",
+    "init-workspace.sh is the ENTRYPOINT; VARIANT case table sets arrays/flags; binary variants (non-empty BINARY_EXTENSIONS) skip Serena project creation, register Serena MCP and (if REGISTER_REA_MCP) REA MCP, then exec the command or bash; register_rea_mcp is remove-then-add with GHIDRA_INSTALL_DIR and REA_MCP_INPUT_SCHEMA_PROFILE=compact and copies REA's bundled skill to ~/.claude/skills",
+    "launch.sh: per-variant capability functions append to VARIANT_MOUNTS/DEVICE_ARGS/SECURITY_ARGS/PORT_ARGS; PERSIST_DIR=<host>/.claudeproject; container runs with --rm --init; 24282 always published",
+    "Tool sheets: base.md + <variant>.md concatenated to /usr/local/share/claude-env/claude-env.md and checked by check-tools.sh as the last RUN; imported into sessions via ~/.claude/claude-env.md",
+    "Verified in x86 image (2026-10-22): /usr/bin/ps present (procps not needed), socat absent (must apt install), g++ 15.2 (>=13 OK for blutter), cli-tools venv Python 3.14.4",
+    "Local images exist for base:m002/m005/m006 and x86/68k:latest; no android image yet"
+  ],
+  "assumptions": [
+    "dotnet-runtime-10.0, libcapstone-dev, libicu-dev, cmake, ninja-build, socat, radare2 are installable from Ubuntu 26.04 apt (M) - verify at build",
+    "androguard 4.1.4, lief 1.0.0, hermes-dec 0.1.8, objection 1.12.5 install on Python 3.14 in the cli-tools venv (M) - fallback: separate venv or compatible pin",
+    "Il2CppDumper (net7 build) runs on .NET 10 with DOTNET_ROLL_FORWARD=Major (M) - fallback: drop it, keep Cpp2IL, record in README",
+    "Frida's Node/Python adb client works through a plain TCP socat relay to the host adb server (M) - verified only in manual dynamic step",
+    "host.docker.internal:host-gateway resolves to the docker0 gateway IP so a host adb server bound with -L tcp:<docker0-ip>:5037 is reachable (H for rootful Docker on Linux)",
+    "REA 6.7.0 reads REA_JADX_MCP_JAR, REA_APKTOOL_COMMAND, REA_ADB_PATH, REA_MITMDUMP_COMMAND env vars to locate the Android providers (H - from prelim research)",
+    "smali 3.0.10 dependency closure is guava 31.1-android, jcommander 1.85, antlr-runtime 3.5.2, stringtemplate 3.2.1 (M) - executor resolves POMs; fallback: ship only Apktool's embedded smali and drop smali/baksmali rows",
+    "blutter at commit 4a60ac6 builds its Dart SDK under bin/ build/ dartsdk/ packages/ relative to its own dir so symlinking those to ~/.cache/blutter works (M)"
+  ],
+  "invisible_knowledge": [
+    "REA rejects any JADX MCP JAR other than jadx-headless-mcp 0.7.1 with its hard-coded digest; mitmproxy must be exactly 12.2.3; Frida npm version is dictated by REA's optional dep, so a REA bump can silently move Frida - the build assertion against FRIDA_VERSION turns that into a build failure",
+    "frida pip version must equal frida-server version on device and the npm frida in REA (17.23.2) - one FRIDA_VERSION arg drives all three",
+    "Absolute-path REA_* vars are image ENV and also listed in android.md Environment table so check-tools.sh verifies they are set; register_rea_mcp passes them explicitly because the MCP entry must not depend on the spawning shell (same rationale as GHIDRA_INSTALL_DIR)",
+    "REA_MCP_ENV_VARS holds names only; values come from ${!name} at launch, so x86/68k array is just (GHIDRA_INSTALL_DIR) and their registration line is byte-for-byte equivalent to today",
+    "The socat relay binds 127.0.0.1 only and is started per launch (container is --rm); if 5037 already bound it skips; failures warn() only, static analysis still works without a device",
+    "Port 8080 publish for mitmdump: device -> adb reverse tcp:8080 -> host 8080 -> container mitmdump -p 8080; fixed-port collision across concurrent containers is the same accepted tradeoff as java-docker/java-angular",
+    "User CA certificates are ignored by apps on API 24+ unless rooted or the app is patched; documented, not solved",
+    "blutter's Dart SDK builds are multi-GB and per-Dart-version; persisting via .claudeproject/blutter bind mount at /home/codeuser/.cache/blutter avoids rebuilds across --rm launches",
+    "Android SDK zips come from dl.google.com under the Android SDK License; images are built locally, never pushed publicly",
+    "npm's frida install fetches a prebuilt native binding from GitHub without sha verification (pre-existing for x86/68k before deletion) - documented risk",
+    "Acceptance pitfalls (memory): use docker run --entrypoint bash for image checks; never pipe a tool into grep -q under pipefail (SIGPIPE); build.sh tags variant images with the requested tag (fixed 18eabfa)",
+    "Executor milestones stay uncommitted and are verified by git status + docker images (memory)"
+  ],
+  "reference_docs": [
+    "/workspace/prelim-plan-android-re.md - agreed preliminary plan: pins table, 10 design decisions, M1-M4 steps, verification, risks",
+    "/workspace/CLAUDE.md - repo index, hand-maintained variant lists, notes-file mirror rule",
+    "/workspace/README.md - architecture, variant table, persistence model, Troubleshooting sections mirrored by notes files",
+    "/workspace/resources/tools/README.md - tool sheet format contract, token budgets and measurement, source map",
+    "/workspace/resources/tools/CLAUDE.md - index of sheets/notes and which Dockerfile stages each",
+    "/workspace/resources/scripts/CLAUDE.md - init-workspace.sh responsibilities",
+    "/workspace/resources/snippets/shared/CLAUDE.md and /workspace/resources/snippets/README.md - shared install scripts and their callers",
+    "/workspace/plans/plan-version-upgrades.md - recent plan in this repo for format and pin-bump conventions",
+    "/usr/local/share/claude-env/tools/java-docker-notes.md - not needed (android does not use DinD)"
+  ]
+}

@@ -1,0 +1,1113 @@
+{
+  "plan_id": "76240215-c439-4585-8db2-cc4eca13d1ee",
+  "created_at": "2026-10-20T19:18:46.548276",
+  "frozen_at": null,
+  "overview": {
+    "problem": "claude-env splits its JDK-bearing variants between Temurin 21.0.10+7 (java, java-docker, java-angular, x86, snes, 68k) and 25.0.3+9 (kicad), pins Eclipse JDT-LS 1.60.0 without checksum verification, and carries stale pins for Serena (v2.0.0), java-angular Node (24.18.0), freerouting (2.2.4), KiCAD-MCP-Server (floating main) and the Pico SDK set (2.2.0). The user asked to move as many containers as possible to Java 25 and the latest JDT-LS, and to bump the other verified-compatible pins, as separately verifiable milestones.",
+    "approach": "Every JDK-bearing variant moves to Temurin 25.0.4.1+1 through the shared install-jdk.sh, with pins staying in their present homes (x-java-toolchain anchor for the java trio, Dockerfile ARG defaults for x86/snes/68k/kicad). JDT-LS moves to 1.63.0 with a hand-pinned sha256 in the anchor and a third install-jdtls.sh argument. snes, whose SnesLoader v0.1.0 Gradle 8.5 wrapper cannot run on JDK 25, builds the extension on a throwaway JDK 21 installed by install-jdk.sh into /tmp/gradle-jdk (new optional target_dir argument) and deleted in the same RUN. Serena v2.1.0, Node 24.22.0, freerouting 2.5.0, KiCAD-MCP-Server commit 670d2a9c (v2.8.2) and Pico SDK 2.3.1 (with the riscv32-pico-elf toolchain triple) complete the bump. Each milestone is verified by ./build.sh <tag> <variant> and docker run --rm --entrypoint bash smoke checks; docs and indexes sync last."
+  },
+  "planning_context": {
+    "decisions": [
+      {
+        "id": "DL-001",
+        "version": 1,
+        "decision": "All seven JDK-bearing variants (java, java-docker, java-angular, x86, snes, 68k, kicad) run Temurin 25.0.4.1+1: JAVA_LANG_VERSION 25, ADOPTIUM_VERSION 25.0.4.1, ADOPTIUM_BUILD 1",
+        "reasoning": "User asked for Java 25 wherever possible -> Ghidra 12.1.4 declares application.java.min=21 with an empty max and its maintainer confirms build+run on Java 25 (issue #9495), REA 6.7.0 accepts any JDK inside Ghidra's range, JDT-LS needs only 21+, kicad already runs 25 for freerouting -> no variant has a hard blocker at runtime -> one JDK across seven variants removes the 21/25 split; 25.0.4.1+1 is the newest Temurin 25 respin and its sidecar resolves (HTTP 200, sha256 dbb69839...) with the unchanged install-jdk.sh URL template, so kicad moves from 25.0.3+9 to the same build"
+      },
+      {
+        "id": "DL-002",
+        "version": 1,
+        "decision": "JDK pins stay where they live: the x-java-toolchain anchor for java/java-docker/java-angular, Dockerfile ARG defaults for x86, snes, 68k and kicad; no cross-variant JDK anchor",
+        "reasoning": "The anchor header scopes it to the three java variants and README/CLAUDE.md document that split -> a new seven-variant anchor would change bare-docker-build behavior of x86/snes/68k/kicad (ARG defaults would disappear) and is an image-architecture change the task scope excludes -> keep the split and record all four ARG-default sites in the install-jdk.sh header so a future bump finds them"
+      },
+      {
+        "id": "DL-003",
+        "version": 2,
+        "decision": "snes builds SnesLoader with a throwaway Temurin 21.0.12.1+1 installed by install-jdk.sh into /tmp/gradle-jdk inside the same RUN as ./gradlew buildExtension and deleted in that RUN; the image JDK is 25",
+        "reasoning": "ghidra-snes-loader v0.1.0 ships a Gradle 8.5 wrapper and Gradle runs on JDK 25 only from 9.1 -> no newer SnesLoader tag exists and Ghidra 12.1.4 buildExtension.gradle is unverified under Gradle 9 -> run only the Gradle daemon on JDK 21 (Ghidra compiler level is 21, so the extension bytecode loads on the JDK 25 runtime) -> installing through install-jdk.sh keeps the sidecar checksum procedure in one place, and same-layer deletion keeps the JDK out of the image. Version choice: 21.0.12.1+1 is the newest Temurin 21 (the old 21.0.10+7 pin was two quarterly updates stale); the build JVM executes downloaded Gradle code, so it should carry current security fixes, and a throwaway JDK has no compatibility history to preserve; like 25.0.4.1+1 it is a 4-component respin and its sidecar resolves through the unchanged URL template (HTTP 200, sha256 ce79869e1307ed8ee1e2baa86a412b1eb5b75d10a01006d788a6f968bcfaee94, verified 2026-10-20). Size, one metric per figure: the tarball is ~200 MB to download (207473347 bytes) and ~300 MB once unpacked; the download is per-build network cost, the unpacked size is what a leak into a layer would add to the image"
+      },
+      {
+        "id": "DL-004",
+        "version": 1,
+        "decision": "install-jdk.sh takes an optional fourth positional argument <target_dir> (default /opt/java/openjdk); three or four non-empty arguments are accepted, anything else exits 2",
+        "reasoning": "DL-003 needs a JDK outside /opt/java/openjdk -> an inline curl+sha256 in Dockerfile.snes would duplicate the URL template and checksum procedure the shared-script rule assigns to install-jdk.sh -> an optional trailing argument keeps every three-argument caller byte-identical and the exit-2 contract intact"
+      },
+      {
+        "id": "DL-005",
+        "version": 2,
+        "decision": "Eclipse JDT-LS 1.63.0 milestone, timestamp 202610191322, downloaded over https and verified against a hand-pinned JDTLS_SHA256 (b1f2abe0b3cccb462cf64fb4a5587c7d09df60cf8be7748b152cbd89d018bdc4) in the x-java-toolchain anchor, passed as a third argument to install-jdtls.sh. Fallback chain if 1.63.0 misbehaves (R-009): 1.62.0 / 202610131109 / f587dafd8410633c2c2bf005e853a2bbb03cddee88933d49bfe6d9cb1cf09342, then 1.60.0 / 202606262232 / e94c303d8198f977930803582738771fd18c52c5492878410bf222b1aa81ef1d",
+        "reasoning": "User asked for the latest JDT-LS -> 1.63.0 (2026-10-19) is newest and fixes the Lombok flexible-constructor-bodies false error (#3930) relevant on Java 25 -> install-jdtls.sh is the only download in the java trio with no checksum, against the mandatory-checksums convention of commit 18cae0b -> Eclipse's .sha256 sidecar is same-origin, so pinning the digest beside version and timestamp (Lombok precedent) also makes an upstream re-publish fail the build and makes the digest reviewable in the compose diff; plain http (301 redirect) becomes https. Fallback order: 1.63.0 is one day old, so a regression is plausible -> 1.62.0 is first fallback because it is the newest prior milestone, already compiles Java 25 sources, and lies on the same JDK 21+ runtime floor, so a revert changes only three anchor values -> 1.60.0 is the second fallback because it is the last version this repo has built and run under Serena (current anchor), so it is known-good on the image layout but predates two milestones of fixes. Both fallback triples (version, timestamp, digest) were read from download.eclipse.org milestones/<ver>/ listings and .sha256 sidecars on 2026-10-20 so a revert needs no lookup; the developer re-confirms the digest with sha256sum of the tarball when applying one"
+      },
+      {
+        "id": "DL-006",
+        "version": 1,
+        "decision": "Lombok 1.18.48, Ghidra 12.1.4, REA 6.7.0, arduino:avr 1.8.8, apt Maven 3.9.12 and the Gowin EDA URL stay unchanged",
+        "reasoning": "Each is already the latest release (Lombok, Ghidra, REA, arduino core) or has no verifiable upgrade (Gowin CDN 403/404) or no GA successor (Maven 4 rc) -> changing them adds risk with no gain -> apt Maven on JDK 25 prints four cosmetic sun.misc.Unsafe warnings from its bundled guava, which the java sheets document instead of suppressing"
+      },
+      {
+        "id": "DL-007",
+        "version": 1,
+        "decision": "Serena SERENA_VERSION v2.1.0 with no serena_config.*.yml change; the init-workspace.sh indexing-log provenance comment cites v2.1.0",
+        "reasoning": "v2.1.0 eclipse_jdtls.py is byte-identical to v2.0.0 and its only breaking change renames the REPL tool parameter session_id to session -> grep finds no session_id in resources/ or claude-config -> no config or script change; cli.py at v2.1.0 still hard-codes <root>/.serena/logs/indexing.txt, so relocate_serena_index_logs stays and its comment names the newer verified version"
+      },
+      {
+        "id": "DL-008",
+        "version": 1,
+        "decision": "java-angular NODE_VERSION 24.22.0; ANGULAR_CLI_VERSION stays the major \"22\"",
+        "reasoning": "24.22.0 is the newest v24 LTS and lies inside Angular 22's ^24.15.0 range -> the Dockerfile fetches SHASUMS256.txt per release, so the bump is one compose value -> the CLI pin is a deliberate major pin (DL-004 of the angular plan) that already resolves 22.2.3 at build, so changing it to a full version would alter that design for no gain"
+      },
+      {
+        "id": "DL-009",
+        "version": 1,
+        "decision": "kicad: freerouting 2.5.0 (sha256 f6f51bb02245e8e717f9359bd260cc9c5c0b1bc0acc8b7cb2cd5b8ffeb5de3c7, 64599107 bytes, re-verified 2026-10-20) in the compose kicad args; KICAD_MCP_REF ARG default in Dockerfile.kicad pinned to commit 670d2a9c48e1588f2e07edaf656b5e301fc55a50 (tag v2.8.2)",
+        "reasoning": "freerouting 2.5.0 is class 69 (Java 25) and its documented CLI keeps -de/-do/-mp that freeroute.sh and the MCP's freerouting.py pass -> only version, digest and provenance change -> KICAD_MCP_REF=main floats so two builds can differ silently; the annotated tag v2.8.2 peels to 670d2a9c, and a commit sha is immutable where a tag is not -> keeping the pin as a Dockerfile ARG default (its present home) leaves docker-compose.yml with only a comment change for the MCP, and v2.8.2 still exposes dist/index.js via tsc, requirements.txt and the FREEROUTING_JAR env override the image relies on"
+      },
+      {
+        "id": "DL-010",
+        "version": 1,
+        "decision": "c-pico: PICO_SDK_TAG 2.3.1, PICOTOOL_TAG 2.3.1, OPENOCD_TAG sdk-2.3.0, RISCV_TOOLCHAIN_RELEASE v2.3.1-0, RISCV_TOOLCHAIN_ASSET riscv-toolchain-16-x86_64-lin.tar.gz; the RISC-V gcc guard and tool-sheet row name riscv32-pico-elf-gcc",
+        "reasoning": "pico-sdk/picotool 2.3.1 are newest and raspberrypi/openocd has no sdk-2.3.1 tag (sdk-2.3.0 is newest) -> the toolchain-16 tarball was listed: it ships bin/riscv32-pico-elf-gcc and no riscv32-unknown-elf-gcc -> the Dockerfile guard and the check-tools.sh row would otherwise fail the build -> pico-sdk 2.3.1 pico_riscv_gcc.cmake lists riscv32-pico-elf first in PICO_DEFAULT_GCC_TRIPLE, so PICO_RISCV_TOOLCHAIN_PATH needs no change"
+      },
+      {
+        "id": "DL-011",
+        "version": 1,
+        "decision": "Milestones split by variant group with docker-compose.yml, install-jdk.sh and install-jdtls.sh in the java-trio milestone; verification per milestone is ./build.sh <tag> <variant> with a milestone-specific tag plus docker run --rm --entrypoint bash smoke checks",
+        "reasoning": "The planner allows each file in one milestone and the java Dockerfiles, compose anchor and install-jdtls.sh argument count must change atomically or the java builds fail -> compose therefore carries the kicad and Node pin values too; those are inert until their own milestones build them, and the unchanged Dockerfile.kicad already runs freerouting 2.5.0 on its JDK 25.0.3 -> the repo has no unit test suite, so image builds and in-image commands (memory claude-env-image-acceptance-pitfalls: --entrypoint bash) are the test layer; distinct tags keep parallel milestones from overwriting each other's images"
+      },
+      {
+        "id": "DL-012",
+        "version": 1,
+        "decision": "Waves: W-001 = M-001 alone; W-002 = M-002, M-003, M-004, M-006 in parallel; W-003 = M-005 alone; W-004 = M-007. Each wave starts only after the previous wave's edits are complete and its acceptance builds passed",
+        "reasoning": "All milestones share one working tree and every ./build.sh invocation rebuilds claude-env-base from Dockerfile.base and COPYs resources/snippets/shared into variant builds -> a build reads whatever is on disk at that moment, so a milestone whose acceptance build reads a file another milestone is still editing can observe a half-edited tree; distinct image tags (DL-011) prevent tag overwrites but not this race -> file dependencies: M-002 (x86/68k) and M-003 (snes) build through install-jdk.sh, which M-001 rewrites, and M-003 needs M-001's new target_dir argument; M-004 (kicad) needs M-001's kicad compose args (freerouting 2.5.0); M-005 builds the java variant whose Dockerfile.java, x-java-toolchain anchor and install-jdtls.sh M-001 changes atomically (new JDTLS_SHA256 arg) -> so M-001 runs alone first -> M-002, M-003, M-004, M-006 each edit only their own Dockerfile (plus c-pico.md for M-006) and read only files M-001 has finished, so they can run in parallel -> M-005 edits Dockerfile.base, which every variant build reads, so it runs alone after W-002 has finished building -> M-007 documents the final pins of all milestones (incl. Serena) and runs a repo-wide stale-pin grep, so it runs last"
+      },
+      {
+        "id": "DL-013",
+        "version": 1,
+        "decision": "M-003 leak check compares the size of the SnesLoader/gradlew RUN layer between a baseline image claude-env-snes:m003base (built with ./build.sh m003base snes from the tree after W-001, before Dockerfile.snes is edited) and claude-env-snes:m003; the layer may grow by at most 50 MB",
+        "reasoning": "The JDK 21->25 swap changes the /opt/java/openjdk layer, so whole-image size against an older snes tag would mix the swap with a possible leak -> comparing only the RUN layer that runs gradlew isolates the change M-003 makes to that RUN -> the tree after W-001 still has Dockerfile.snes on its JDK 21 ARG defaults and an unchanged gradlew RUN, so building it under its own tag (m003base) yields a same-day baseline with identical Gradle caches and network inputs -> a leaked throwaway JDK adds ~300 MB unpacked (DL-003), six times the threshold, while 50 MB absorbs legitimate drift (Gradle wrapper cache contents, sleigh output, CDS files) -> the direct check `test ! -e /tmp/gradle-jdk` remains the primary assertion; the layer comparison catches a JDK copied to an unexpected path"
+      },
+      {
+        "id": "DL-014",
+        "version": 1,
+        "decision": "resources/tools/kicad.md, resources/tools/kicad-notes.md, resources/tools/CLAUDE.md, resources/config/CLAUDE.md and resources/CLAUDE.md need no edit and belong to no milestone; tool-sheet prose accuracy is enforced by an M-007 repo-wide stale-pin grep",
+        "reasoning": "task_spec names these files conditionally (where they name versions or describe pins) -> grep on 2026-10-20: kicad.md says 'JDK 25 for freerouting' and kicad-notes.md says 'freerouting needs Java 25' with no patch-level JDK or freerouting version, both still true after DL-001/DL-009; resources/tools/CLAUDE.md describes kicad.md by content ('kicad-cli/freeroute rows plus the kicad MCP server') with no version; resources/config/CLAUDE.md says 'Serena v2' (major only, true for v2.1.0) and DL-007 leaves serena_config.*.yml unchanged; resources/CLAUDE.md describes snippets/shared as 'Java/Ghidra/REA install scripts' with no argument counts -> editing them would add churn without correcting anything -> reading resources/scripts/check-tools.sh confirms it checks only command -v presence of Tools tokens and non-empty Environment vars, so stale version prose cannot fail a build; M-007 therefore greps README.md, CLAUDE.md, docker-compose.yml, Dockerfile.* and resources/ for every replaced pin string so no prose survives the bump"
+      }
+    ],
+    "rejected_alternatives": [
+      {
+        "id": "RA-001",
+        "alternative": "Keep x86/snes/68k on JDK 21",
+        "rejection_reason": "Ghidra 12.1.4 has no application.java.max and runs on 25 (issue #9495); REA accepts any JDK in Ghidra's range; staying on 21 contradicts the user's Java 25 goal with no blocker",
+        "decision_ref": "DL-001"
+      },
+      {
+        "id": "RA-002",
+        "alternative": "Temurin 25.0.3+9 everywhere (match kicad)",
+        "rejection_reason": "25.0.4.1+1 is the newest 25 respin and resolves with the unchanged URL template; no reason to pin an older patch level",
+        "decision_ref": "DL-001"
+      },
+      {
+        "id": "RA-003",
+        "alternative": "New cross-variant x-jdk anchor for all seven JDK variants",
+        "rejection_reason": "Changes bare docker build behavior of x86/snes/68k/kicad and the documented pin layout; image-architecture change is out of scope",
+        "decision_ref": "DL-002"
+      },
+      {
+        "id": "RA-004",
+        "alternative": "snes: run the SnesLoader build on Gradle 9.x (override wrapper distributionUrl or download pinned Gradle)",
+        "rejection_reason": "Ghidra 12.1.4 support/buildExtension.gradle compatibility with Gradle 9 is unverified and adds a second pinned download",
+        "decision_ref": "DL-003"
+      },
+      {
+        "id": "RA-005",
+        "alternative": "snes: Gradle toolchains to compile with JDK 21",
+        "rejection_reason": "The Gradle 8.5 daemon itself must run on a supported JVM (max 21), so a toolchain setting cannot avoid a JDK 21 on the build host",
+        "decision_ref": "DL-003"
+      },
+      {
+        "id": "RA-006",
+        "alternative": "snes: inline curl + sha256sum of JDK 21 in Dockerfile.snes",
+        "rejection_reason": "Duplicates the Adoptium URL template and sidecar procedure that the shared-script rule assigns to install-jdk.sh",
+        "decision_ref": "DL-004"
+      },
+      {
+        "id": "RA-007",
+        "alternative": "JDT-LS: verify against the downloaded .sha256 sidecar instead of a pinned digest",
+        "rejection_reason": "Same-origin sidecar only proves transport integrity; a pinned digest also catches a re-published tarball and is reviewable in the compose diff (Lombok precedent)",
+        "decision_ref": "DL-005"
+      },
+      {
+        "id": "RA-008",
+        "alternative": "JDT-LS 1.62.0",
+        "rejection_reason": "1.63.0 is a bug-fix milestone including the Lombok flexible-constructor-bodies false error fix (#3930) relevant on Java 25; 1.62.0 (202610131109, sha256 f587dafd...) is the first fallback and 1.60.0 (the last repo-built version) the second, per DL-005 and R-009",
+        "decision_ref": "DL-005"
+      },
+      {
+        "id": "RA-009",
+        "alternative": "Replace apt Maven 3.9.12 with upstream Maven 3.9.16 tarball",
+        "rejection_reason": "Not needed for correctness; Unsafe warnings are cosmetic; deferred as an optional cleanup",
+        "decision_ref": "DL-006"
+      },
+      {
+        "id": "RA-010",
+        "alternative": "Maven 4",
+        "rejection_reason": "Only 4.0.0-rc-7 exists; not GA",
+        "decision_ref": "DL-006"
+      },
+      {
+        "id": "RA-011",
+        "alternative": "Node 26 for java-angular",
+        "rejection_reason": "Current, not LTS",
+        "decision_ref": "DL-008"
+      },
+      {
+        "id": "RA-012",
+        "alternative": "Pin ANGULAR_CLI_VERSION to full 22.2.3",
+        "rejection_reason": "The major pin is a deliberate design (global CLI delegates to project-local CLI) and already resolves 22.2.3",
+        "decision_ref": "DL-008"
+      },
+      {
+        "id": "RA-013",
+        "alternative": "KICAD_MCP_REF as tag v2.8.2 or moved into compose args",
+        "rejection_reason": "Tags are mutable; a commit sha is not. Moving it to compose would change its documented home for no reproducibility gain",
+        "decision_ref": "DL-009"
+      },
+      {
+        "id": "RA-014",
+        "alternative": "Bump the Gowin EDA URL",
+        "rejection_reason": "Latest version unverifiable (CDN 403/404 from this host)",
+        "decision_ref": "DL-006"
+      },
+      {
+        "id": "RA-015",
+        "alternative": "Keep riscv32-unknown-elf-gcc guard by symlinking riscv32-pico-elf-* names",
+        "rejection_reason": "Masks the real toolchain triple; pico-sdk 2.3.1 already detects riscv32-pico-elf first",
+        "decision_ref": "DL-010"
+      }
+    ],
+    "constraints": [
+      "User: move as many containers as possible to Java 25 and to the latest Eclipse JDT-LS; all steps as milestones",
+      "x-java-toolchain in docker-compose.yml stays the single source of truth for java/java-docker/java-angular Java, JDT-LS and Lombok pins",
+      "Every download stays checksum-verified (commit 18cae0b mandatory checksums)",
+      "Shared install scripts own procedure and URL templates; callers own pins and pass them positionally; wrong count or empty arg exits 2",
+      "Tool sheets in resources/tools must match the Dockerfiles or check-tools.sh fails the build",
+      "Seven resources/tools notes files mirror README prose; any mirrored text edit happens on both sides",
+      "Dockerfile.snes keeps the 65816.cspec type=\"unknown\" sed patch and grep guard",
+      "install-jdtls.sh keeps tar --no-same-owner (rootless DinD)",
+      "In-image checks use docker run --rm --entrypoint bash <image> -c '...'; never pipe arduino-cli into grep -q",
+      "Edits only under /workspace; never live ~/.claude",
+      "Out of scope: Ghidra, REA, arduino core, Lombok version bumps; Node 26; Maven 4; Gowin URL; pinning curl|sh installers (claude.ai/install.sh, astral uv, get.docker.com) is a separate supply-chain gap"
+    ],
+    "risks": [
+      {
+        "id": "R-001",
+        "risk": "Ghidra 12.1.4 analyzeHeadless or sleigh misbehaves on JDK 25 (upstream-tested only on 25.0.3+9)",
+        "mitigation": "snes sleigh compile runs at build time on JDK 25; M-002/M-003 acceptance runs analyzeHeadless imports; fallback is reverting that Dockerfile's JDK ARG defaults to 21 21.0.12.1 1",
+        "anchor": "Dockerfile.x86:6-8",
+        "decision_ref": "DL-001"
+      },
+      {
+        "id": "R-002",
+        "risk": "REA's ReaGhidraBridge.java compile or doctor probe fails on JDK 25 (upstream verified on 21 only)",
+        "mitigation": "M-002 acceptance runs `rea doctor --provider ghidra --json` and an MCP doctor; fallback is JDK 21 ARG defaults for x86/68k only",
+        "anchor": "Dockerfile.68k:11-13",
+        "decision_ref": "DL-001"
+      },
+      {
+        "id": "R-003",
+        "risk": "SnesLoader Gradle build picks up the image JDK 25 instead of /tmp/gradle-jdk",
+        "mitigation": "JAVA_HOME=/tmp/gradle-jdk set on the gradlew command line; Gradle 8.5 fails loudly with its unsupported-JVM error if it starts on JDK 25; acceptance checks /tmp/gradle-jdk absent from the image. Fallback: additionally prefix PATH=/tmp/gradle-jdk/bin:$PATH and pass -Dorg.gradle.java.home=/tmp/gradle-jdk to gradlew in the same RUN; if the build still fails, revert Dockerfile.snes JDK ARG defaults to 21 21.0.12.1 1 and drop the throwaway install (snes alone stays on JDK 21)",
+        "anchor": "Dockerfile.snes:53-77",
+        "decision_ref": "DL-003"
+      },
+      {
+        "id": "R-004",
+        "risk": "freerouting 2.5.0 output or CLI differs from 2.2.4 in ways freeroute.sh/kicad-autoroute.sh do not handle",
+        "mitigation": "Documented flags -de/-do/-mp unchanged; M-004 acceptance runs kicad-autoroute end to end; fallback restores 2.2.4 version/digest/provenance in the kicad compose args (a docker-compose.yml edit, M-001's file)",
+        "anchor": "docker-compose.yml:services.kicad",
+        "decision_ref": "DL-009"
+      },
+      {
+        "id": "R-005",
+        "risk": "KiCAD-MCP-Server v2.8.2 npm build or requirements change breaks the image",
+        "mitigation": "Build RUN asserts dist/index.js and import pcbnew; M-004 acceptance starts node dist/index.js. Fallback: KICAD_MCP_REF ARG default cbb59a6203997f5e916be7e0480d63fe5519134a (main HEAD 2026-10-01, 4 commits after v2.8.2; what the current unpinned main build resolves to); second fallback b97898ae36fccd0fc322e1ee7edc9369685ed01d (tag v2.8.1 peeled)",
+        "anchor": "Dockerfile.kicad:47-50",
+        "decision_ref": "DL-009"
+      },
+      {
+        "id": "R-006",
+        "risk": "Pico SDK 2.3.1 / picotool 2.3.1 / openocd sdk-2.3.0 mismatch or RISC-V 16 toolchain build failures",
+        "mitigation": "M-006 acceptance builds an ARM and an rp2350-riscv binary in-image; fallback is reverting the five ARG defaults and the guard/sheet name together",
+        "anchor": "Dockerfile.c-pico:6-10",
+        "decision_ref": "DL-010"
+      },
+      {
+        "id": "R-007",
+        "risk": "Serena v2.1.0 behavior change in JDT-LS upstream mode or MCP registration",
+        "mitigation": "eclipse_jdtls.py byte-identical; M-005 acceptance indexes a one-class Java project and checks no vscode-java bundle download; fallback v2.0.0",
+        "anchor": "Dockerfile.base:116",
+        "decision_ref": "DL-007"
+      },
+      {
+        "id": "R-008",
+        "risk": "Parallel milestone builds overwrite each other's images or read a half-edited shared file (install-jdk.sh, compose anchor, Dockerfile.base)",
+        "mitigation": "Each milestone builds with its own tag (m001..m007, m003base); DL-012 waves serialize every shared-file edit (M-001 alone, then per-variant Dockerfile milestones, then M-005's Dockerfile.base alone). Fallback: if a wave-W-002 build still shows a cross-milestone failure, rerun that wave's acceptance builds one variant at a time after all W-002 edits are on disk",
+        "anchor": "build.sh",
+        "decision_ref": "DL-012"
+      },
+      {
+        "id": "R-009",
+        "risk": "JDT-LS 1.63.0 (released 2026-10-19, one day before planning) misbehaves under Serena v2.1.0 or JDK 25: launcher glob or config_linux layout changed, indexing errors, or Lombok regressions",
+        "mitigation": "M-001 acceptance checks the launcher jar and config_linux; M-005 acceptance indexes a Java project under Serena v2.1.0. Fallback (bump procedure): in the x-java-toolchain anchor change JDTLS_VERSION, JDTLS_TIMESTAMP and JDTLS_SHA256 together to 1.62.0 / 202610131109 / f587dafd8410633c2c2bf005e853a2bbb03cddee88933d49bfe6d9cb1cf09342, confirm the digest with curl -fsSL <tarball> | sha256sum against the .sha256 sidecar at download.eclipse.org/jdtls/milestones/1.62.0/, rebuild java; if 1.62.0 also fails, use 1.60.0 / 202606262232 / e94c303d8198f977930803582738771fd18c52c5492878410bf222b1aa81ef1d (last version built in this repo)",
+        "anchor": "docker-compose.yml:x-java-toolchain",
+        "decision_ref": "DL-005"
+      },
+      {
+        "id": "R-010",
+        "risk": "Tool sheets, README or indexes keep stale version prose (e.g. JDK 21, freerouting 2.2.4) because check-tools.sh verifies only binary presence and non-empty env vars, never version text",
+        "mitigation": "Verified by reading resources/scripts/check-tools.sh (command -v and [ -n ] checks only). M-007 acceptance greps README.md, CLAUDE.md, docker-compose.yml, Dockerfile.* and resources/ for every replaced pin string. Fallback: any hit is corrected in M-007 before the plan completes; a hit in a file owned by an earlier milestone is fixed as an M-007 follow-up edit to that file with the owning milestone's decision ref",
+        "anchor": "resources/scripts/check-tools.sh",
+        "decision_ref": "DL-014"
+      }
+    ]
+  },
+  "invisible_knowledge": {
+    "system": "Pin layout: docker-compose.yml anchors (x-java-toolchain for the java trio incl. JDT-LS and Lombok digests, x-ghidra-toolchain, x-rea-toolchain) and per-service args (java-angular Node/Angular, kicad freerouting, snes module refs, arduino core) feed build args; x86, snes, 68k and kicad keep JDK pins as Dockerfile ARG defaults; Dockerfile.base owns SERENA_VERSION; Dockerfile.kicad owns KICAD_MCP_REF; Dockerfile.c-pico owns the Pico set. Shared scripts under resources/snippets/shared own URLs and verification. After this plan all seven JDK variants run Temurin 25.0.4.1+1 at /opt/java/openjdk; snes alone downloads a second JDK (21) during one RUN for the Gradle 8.5 SnesLoader build and removes it in that RUN. Temurin 25.0.4.1+1 is a 4-component out-of-band respin; the install-jdk.sh template yields tag jdk-25.0.4.1%2B1 and asset _25.0.4.1_1.",
+    "invariants": [
+      "Every downloaded artifact is checksum-verified before use: Temurin by sidecar, JDT-LS/Lombok/Ghidra/freerouting by pinned digests",
+      "install-*.sh scripts exit 2 on a wrong argument count or an empty argument; install-jdk.sh accepts 3 or 4",
+      "/opt/java/openjdk is the only JDK (javac-bearing install) in any final image and the only java on PATH; in java, java-docker and java-angular apt maven also installs openjdk-25-jre-headless under /usr/lib/jvm, which ENV PATH shadows",
+      "Tool-sheet Tools/Environment rows name binaries and vars that exist in the image (check-tools.sh)",
+      "kicad's JDK major is at least the class-file level of the pinned freerouting jar (v69 = Java 25); the UnsupportedClassVersionError guard enforces it",
+      "Dockerfile.snes keeps the 65816.cspec type=\"unknown\" patch with its grep guard"
+    ],
+    "tradeoffs": [
+      "snes downloads two JDKs per build (the throwaway JDK 21 adds ~200 MB download per build; its ~300 MB unpacked size never reaches the image) to avoid patching SnesLoader's Gradle wrapper",
+      "Hand-pinned JDT-LS digest adds one value per bump in exchange for detecting upstream re-publishes",
+      "docker-compose.yml lives in the java-trio milestone, so kicad and Node pin values land with it but are only exercised by their own milestones",
+      "apt Maven stays despite Unsafe warnings on JDK 25 and an unused openjdk-25-jre-headless dependency"
+    ]
+  },
+  "milestones": [
+    {
+      "id": "M-001",
+      "version": 1,
+      "number": 1,
+      "name": "Java trio: Temurin 25.0.4.1+1, JDT-LS 1.63.0 with pinned digest, compose pin manifest",
+      "files": [
+        "docker-compose.yml",
+        "resources/snippets/shared/install-jdk.sh",
+        "resources/snippets/shared/install-jdtls.sh",
+        "Dockerfile.java",
+        "Dockerfile.java-docker",
+        "Dockerfile.java-angular",
+        "resources/tools/java.md",
+        "resources/tools/java-docker.md",
+        "resources/tools/java-angular.md"
+      ],
+      "flags": [
+        "needs-rationale"
+      ],
+      "requirements": [
+        "java, java-docker and java-angular install Temurin 25.0.4.1+1 from the x-java-toolchain anchor",
+        "JDT-LS 1.63.0 (202610191322) downloads over https and passes sha256sum -c against JDTLS_SHA256 before extraction",
+        "install-jdk.sh accepts an optional target_dir; three-argument callers behave identically",
+        "java-angular uses Node 24.22.0; kicad compose args carry freerouting 2.5.0 and its digest/provenance",
+        "java sheets say Temurin JDK 25 and note cosmetic Maven Unsafe warnings"
+      ],
+      "acceptance_criteria": [
+        "`./build.sh m001 java`, `./build.sh m001 java-docker`, `./build.sh m001 java-angular` each exit 0 (check-tools.sh passes)",
+        "`docker run --rm --entrypoint bash claude-env-java:m001 -c 'java -version 2>&1'` contains 25.0.4.1+1; same for java-docker and java-angular",
+        "`docker run --rm --entrypoint bash claude-env-java:m001 -c 'ls /opt/jdtls/plugins | grep -c org.eclipse.equinox.launcher_'` >= 1 and /opt/jdtls/config_linux exists",
+        "Build log of the java build shows `jdtls.tar.gz: OK` from sha256sum",
+        "Replacing JDTLS_SHA256 with 64 zeros (temporary, reverted) makes `./build.sh m001x java` fail at install-jdtls.sh",
+        "`bash resources/snippets/shared/install-jdtls.sh 1.63.0 202610191322` (two args) and `bash resources/snippets/shared/install-jdk.sh 25 25.0.4.1 1 ''` exit 2 on the host",
+        "`docker run --rm --entrypoint bash claude-env-java-angular:m001 -c 'node --version; ng version'` prints v24.22.0 and Angular CLI 22.x",
+        "In claude-env-java:m001, a scratch Maven project (mvn -q archetype:generate -DarchetypeArtifactId=maven-archetype-quickstart -DarchetypeVersion=1.5 -DinteractiveMode=false, maven.compiler.release=25) runs `mvn -q package` to exit 0",
+        "`docker compose config` renders FREEROUTING_VERSION 2.5.0 and NODE_VERSION 24.22.0"
+      ],
+      "tests": [
+        "integration: image build of java, java-docker, java-angular via build.sh (check-tools.sh as built-in assertion)",
+        "smoke: in-image java -version, JDT-LS layout, node/ng versions, Maven package on release 25",
+        "negative: wrong JDT-LS digest and bad argument counts fail with exit 2 / build failure"
+      ],
+      "code_intents": [
+        {
+          "id": "CI-M-001-001",
+          "version": 1,
+          "file": "docker-compose.yml",
+          "function": "x-java-toolchain",
+          "behavior": "x-java-toolchain anchor values: JAVA_LANG_VERSION \"25\", ADOPTIUM_VERSION \"25.0.4.1\", ADOPTIUM_BUILD \"1\", JDTLS_VERSION \"1.63.0\", JDTLS_TIMESTAMP \"202610191322\", JDTLS_SHA256 \"b1f2abe0b3cccb462cf64fb4a5587c7d09df60cf8be7748b152cbd89d018bdc4\" (new key, placed after JDTLS_TIMESTAMP), LOMBOK_VERSION and LOMBOK_SHA256 unchanged. Header comment states the anchor holds Java, JDT-LS and Lombok pins and that both downloads without a trusted sidecar policy (Lombok: none published; JDT-LS: same-origin sidecar) carry hand-pinned digests next to their versions, with the bump recipe for JDT-LS: read jdt-language-server-<ver>-<ts>.tar.gz.sha256 from download.eclipse.org/jdtls/milestones/<ver>/ and confirm it with sha256sum of the tarball.",
+          "decision_refs": [
+            "DL-001",
+            "DL-005",
+            "DL-002"
+          ]
+        },
+        {
+          "id": "CI-M-001-002",
+          "version": 1,
+          "file": "docker-compose.yml",
+          "function": "services.java-angular",
+          "behavior": "java-angular service args: NODE_VERSION \"24.22.0\"; ANGULAR_CLI_VERSION stays \"22\"; surrounding comments unchanged except any text naming 24.18.",
+          "decision_refs": [
+            "DL-008"
+          ]
+        },
+        {
+          "id": "CI-M-001-003",
+          "version": 1,
+          "file": "docker-compose.yml",
+          "function": "services.kicad",
+          "behavior": "kicad service args: FREEROUTING_VERSION \"2.5.0\", FREEROUTING_SHA256 \"f6f51bb02245e8e717f9359bd260cc9c5c0b1bc0acc8b7cb2cd5b8ffeb5de3c7\". Provenance comment names freerouting-2.5.0.jar, 64599107 bytes, URL https://github.com/freerouting/freerouting/releases/download/v2.5.0/freerouting-2.5.0.jar, verified 2026-10-20 (developer re-runs `curl -fsSL <url> | sha256sum` and `wc -c` and records the date of that run; mismatch with the digest above stops the milestone). The KICAD_MCP_REF comment line states the MCP source is pinned to a commit (tag v2.8.2) by the KICAD_MCP_REF ARG default in Dockerfile.kicad and overridable with --build-arg.",
+          "decision_refs": [
+            "DL-009",
+            "DL-011"
+          ]
+        },
+        {
+          "id": "CI-M-001-004",
+          "version": 1,
+          "file": "resources/snippets/shared/install-jdk.sh",
+          "function": null,
+          "behavior": "Usage: install-jdk.sh <java_lang_version> <adoptium_version> <adoptium_build> [target_dir]. Accepts exactly 3 or 4 arguments, each non-empty; otherwise prints the usage line to stderr and exits 2. TARGET_DIR defaults to /opt/java/openjdk; mkdir, tar --strip-components=1 extraction and the -Xshare:dump call use TARGET_DIR (the dump runs ${TARGET_DIR}/bin/java). URL template, sidecar download, sed rewrite and sha256sum -c are unchanged. Header comment: callers are java, java-docker, java-angular (x-java-toolchain anchor) and x86, snes, 68k, kicad (JDK 25 ARG defaults in each Dockerfile); snes additionally installs a JDK 21 into a temporary target_dir for its Gradle 8.5 build and deletes it in the same RUN; the target_dir argument exists for that throwaway install and JAVA_HOME/PATH ENV still belong to callers. Usage examples: `install-jdk.sh 25 25.0.4.1 1` and `install-jdk.sh 21 21.0.12.1 1 /tmp/gradle-jdk`.",
+          "decision_refs": [
+            "DL-004",
+            "DL-003",
+            "DL-002"
+          ]
+        },
+        {
+          "id": "CI-M-001-005",
+          "version": 1,
+          "file": "resources/snippets/shared/install-jdtls.sh",
+          "function": null,
+          "behavior": "Usage: install-jdtls.sh <jdtls_version> <jdtls_timestamp> <jdtls_sha256>; exactly 3 non-empty arguments or usage on stderr + exit 2 (usage text says the download is always checksum-verified, matching install-ghidra.sh wording). JDTLS_URL uses https://download.eclipse.org/jdtls/milestones/<ver>/jdt-language-server-<ver>-<ts>.tar.gz. Download with curl -fsSL to jdtls.tar.gz (HTTP errors fail the build, Lombok precedent), then `echo \"${JDTLS_SHA256}  jdtls.tar.gz\" | sha256sum -c -` before extraction. tar -xzf with --no-same-owner into /opt/jdtls and its rootless-DinD comment are kept verbatim. Header comment: caller owns the pins including the digest (x-java-toolchain anchor) and the chown.",
+          "decision_refs": [
+            "DL-005"
+          ]
+        },
+        {
+          "id": "CI-M-001-006",
+          "version": 1,
+          "file": "Dockerfile.java",
+          "function": null,
+          "behavior": "Java toolchain block: the section comment reads 'Java 25 LTS configuration' (java-docker keeps its '-- same pins and calls as Dockerfile.java' suffix). ARG JDTLS_SHA256 declared after JDTLS_TIMESTAMP. The fail-fast guard RUN tests JDTLS_SHA256 non-empty alongside the other JDT-LS ARGs with the same error message. The install-jdtls.sh call passes \"${JDTLS_VERSION}\" \"${JDTLS_TIMESTAMP}\" \"${JDTLS_SHA256}\". No other line changes.",
+          "decision_refs": [
+            "DL-001",
+            "DL-005"
+          ]
+        },
+        {
+          "id": "CI-M-001-007",
+          "version": 1,
+          "file": "Dockerfile.java-docker",
+          "function": null,
+          "behavior": "Java toolchain block: the section comment reads 'Java 25 LTS configuration' (java-docker keeps its '-- same pins and calls as Dockerfile.java' suffix). ARG JDTLS_SHA256 declared after JDTLS_TIMESTAMP. The fail-fast guard RUN tests JDTLS_SHA256 non-empty alongside the other JDT-LS ARGs with the same error message. The install-jdtls.sh call passes \"${JDTLS_VERSION}\" \"${JDTLS_TIMESTAMP}\" \"${JDTLS_SHA256}\". No other line changes.",
+          "decision_refs": [
+            "DL-001",
+            "DL-005"
+          ]
+        },
+        {
+          "id": "CI-M-001-008",
+          "version": 1,
+          "file": "Dockerfile.java-angular",
+          "function": null,
+          "behavior": "Java toolchain block: the section comment reads 'Java 25 LTS configuration' (java-docker keeps its '-- same pins and calls as Dockerfile.java' suffix). ARG JDTLS_SHA256 declared after JDTLS_TIMESTAMP. The fail-fast guard RUN tests JDTLS_SHA256 non-empty alongside the other JDT-LS ARGs with the same error message. The install-jdtls.sh call passes \"${JDTLS_VERSION}\" \"${JDTLS_TIMESTAMP}\" \"${JDTLS_SHA256}\". No other line changes.",
+          "decision_refs": [
+            "DL-001",
+            "DL-005"
+          ]
+        },
+        {
+          "id": "CI-M-001-009",
+          "version": 1,
+          "file": "resources/tools/java.md",
+          "function": null,
+          "behavior": "The java/javac/jar Tools row reads 'Temurin JDK 25 at /opt/java/openjdk'. The Notes section gains one bullet: apt Maven on JDK 25 prints sun.misc.Unsafe deprecation WARNING lines from its bundled guava; they are cosmetic and do not indicate a build failure. Table shape stays check-tools.sh conformant (backticked first cells unchanged).",
+          "decision_refs": [
+            "DL-001",
+            "DL-006"
+          ]
+        },
+        {
+          "id": "CI-M-001-010",
+          "version": 1,
+          "file": "resources/tools/java-docker.md",
+          "function": null,
+          "behavior": "The java/javac/jar Tools row reads 'Temurin JDK 25 at /opt/java/openjdk'. The Notes section gains one bullet: apt Maven on JDK 25 prints sun.misc.Unsafe deprecation WARNING lines from its bundled guava; they are cosmetic and do not indicate a build failure. Table shape stays check-tools.sh conformant (backticked first cells unchanged).",
+          "decision_refs": [
+            "DL-001",
+            "DL-006"
+          ]
+        },
+        {
+          "id": "CI-M-001-011",
+          "version": 1,
+          "file": "resources/tools/java-angular.md",
+          "function": null,
+          "behavior": "The java/javac/jar Tools row reads 'Temurin JDK 25 at /opt/java/openjdk'. The Notes section gains one bullet: apt Maven on JDK 25 prints sun.misc.Unsafe deprecation WARNING lines from its bundled guava; they are cosmetic and do not indicate a build failure. Table shape stays check-tools.sh conformant (backticked first cells unchanged).",
+          "decision_refs": [
+            "DL-001",
+            "DL-006"
+          ]
+        }
+      ],
+      "code_changes": [
+        {
+          "id": "CC-M-001-001",
+          "version": 7,
+          "intent_ref": "CI-M-001-001",
+          "file": "docker-compose.yml",
+          "diff": "--- a/docker-compose.yml\n+++ b/docker-compose.yml\n@@ -5,16 +5,22 @@\n # DO deep-merge maps, though, which is why build.args (a map) uses the anchor below.\n #\n # x-java-toolchain is the single source of truth for the java/java-docker/java-angular\n-# Java, JDT-LS and Lombok version bumps. Maven Central publishes no .sha256 file\n-# for lombok, so its digest is pinned here next to the version.\n+# Java, JDT-LS and Lombok version bumps. Two downloads have no trusted checksum\n+# sidecar, so their digests are pinned here by hand next to the version: Lombok\n+# (Maven Central publishes none) and JDT-LS (the .sha256 file sits on the same\n+# origin as the tarball). To bump JDT-LS, read\n+# jdt-language-server-<ver>-<ts>.tar.gz.sha256 under\n+# download.eclipse.org/jdtls/milestones/<ver>/ and confirm it against\n+# `sha256sum` of the downloaded tarball.\n x-java-toolchain: &java-toolchain\n-  JAVA_LANG_VERSION: \"21\"\n-  ADOPTIUM_VERSION: \"21.0.10\"\n-  ADOPTIUM_BUILD: \"7\"\n-  JDTLS_VERSION: \"1.60.0\"\n-  JDTLS_TIMESTAMP: \"202606262232\"\n+  JAVA_LANG_VERSION: \"25\"\n+  ADOPTIUM_VERSION: \"25.0.4.1\"\n+  ADOPTIUM_BUILD: \"1\"\n+  JDTLS_VERSION: \"1.63.0\"\n+  JDTLS_TIMESTAMP: \"202610191322\"\n+  JDTLS_SHA256: \"b1f2abe0b3cccb462cf64fb4a5587c7d09df60cf8be7748b152cbd89d018bdc4\"\n   LOMBOK_VERSION: \"1.18.48\"\n   LOMBOK_SHA256: \"85477a4655ebb2c074a9099cfb749be454449fee564d4282610df1b85f7c508b\"\n \n # x-ghidra-toolchain is the single source of truth for the Ghidra release that\n # x86, snes and 68k bake (resources/snippets/shared/install-ghidra.sh). The NSA\n",
+          "doc_diff": "--- a/docker-compose.yml\n+++ b/docker-compose.yml\n@@ -12,6 +12,13 @@\n # jdt-language-server-<ver>-<ts>.tar.gz.sha256 under\n # download.eclipse.org/jdtls/milestones/<ver>/ and confirm it against\n # `sha256sum` of the downloaded tarball.\n+#\n+# Temurin 25.0.4.1+1 is the newest 25 build (a 4-component respin; the download\n+# URL template still resolves it). JDT-LS 1.63.0 fixes the Lombok false error on\n+# flexible constructor bodies that Java 25 sources trigger. Fallback triples\n+# (version / timestamp / sha256) if it misbehaves:\n+#   1.62.0 / 202610131109 / f587dafd8410633c2c2bf005e853a2bbb03cddee88933d49bfe6d9cb1cf09342\n+#   1.60.0 / 202606262232 / e94c303d8198f977930803582738771fd18c52c5492878410bf222b1aa81ef1d\n x-java-toolchain: &java-toolchain\n   JAVA_LANG_VERSION: \"25\"\n   ADOPTIUM_VERSION: \"25.0.4.1\"\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-001-002",
+          "version": 7,
+          "intent_ref": "CI-M-001-002",
+          "file": "docker-compose.yml",
+          "diff": "--- a/docker-compose.yml\n+++ b/docker-compose.yml\n@@ -142,7 +142,7 @@\n         ANGULAR_CLI_VERSION: \"22\"\n         # Full version (not major): nodejs.org tarball URLs and SHASUMS256.txt\n         # are per-release. v24 LTS. Must stay inside the Angular range above.\n-        NODE_VERSION: \"24.18.0\"\n+        NODE_VERSION: \"24.22.0\"\n         # Full-version pin means Node security patches require a manual bump\n         # here; apt Node in the other ten variants tracks Ubuntu's security\n         # updates automatically.\n",
+          "doc_diff": "--- a/docker-compose.yml\n+++ b/docker-compose.yml\n@@ -142,6 +142,7 @@\n         ANGULAR_CLI_VERSION: \"22\"\n         # Full version (not major): nodejs.org tarball URLs and SHASUMS256.txt\n         # are per-release. v24 LTS. Must stay inside the Angular range above.\n+        # 24.22.0 is the newest v24 LTS; Angular 22 accepts Node ^22.22.3 || ^24.15.0 || ^26.0.0.\n         NODE_VERSION: \"24.22.0\"\n         # Full-version pin means Node security patches require a manual bump\n         # here; apt Node in the other ten variants tracks Ubuntu's security\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-001-003",
+          "version": 7,
+          "intent_ref": "CI-M-001-003",
+          "file": "docker-compose.yml",
+          "diff": "--- a/docker-compose.yml\n+++ b/docker-compose.yml\n@@ -154,21 +154,22 @@\n     image: claude-env-java-angular:${BASE_TAG:-latest}\n \n-  # KICAD_MCP_REF build-arg pins the MCP source commit/tag (default: main). (ref: KI-002)\n+  # The KiCAD MCP source is pinned to a commit (tag v2.8.2) by the KICAD_MCP_REF\n+  # ARG default in Dockerfile.kicad; override with --build-arg KICAD_MCP_REF=<sha|tag>. (ref: KI-002)\n   # FREEROUTING_VERSION and FREEROUTING_SHA256 are pinned here, not in the\n   # Dockerfile, so version and digest sit together and a bare docker build\n   # fails the guard like the java variants. GitHub publishes no .sha256 for\n   # the asset, so the digest is recorded by hand with its provenance:\n-  # sha256 of freerouting-2.2.4.jar (57766203 bytes) from\n-  # https://github.com/freerouting/freerouting/releases/download/v2.2.4/freerouting-2.2.4.jar,\n-  # verified 2026-10-16. When bumping, run `curl -fsSL <release jar url> | sha256sum`\n+  # sha256 of freerouting-2.5.0.jar (64599107 bytes) from\n+  # https://github.com/freerouting/freerouting/releases/download/v2.5.0/freerouting-2.5.0.jar,\n+  # verified 2026-10-20. When bumping, run `curl -fsSL <release jar url> | sha256sum`\n   # and update digest, size and date together. Dockerfile.kicad has no default\n   # for either value; the digest must match the jar served for the version.\n   kicad:\n     build:\n       context: .\n       dockerfile: Dockerfile.kicad\n       args:\n-        FREEROUTING_VERSION: \"2.2.4\"\n-        FREEROUTING_SHA256: \"f5ed374182900ccc78e473518bbb9f6b869f4a07159495f663a76f52bb10523b\"\n+        FREEROUTING_VERSION: \"2.5.0\"\n+        FREEROUTING_SHA256: \"f6f51bb02245e8e717f9359bd260cc9c5c0b1bc0acc8b7cb2cd5b8ffeb5de3c7\"\n         USER_UID: ${USER_UID:-1000}\n         USER_GID: ${USER_GID:-1000}\n",
+          "doc_diff": "--- a/docker-compose.yml\n+++ b/docker-compose.yml\n@@ -164,6 +164,7 @@\n   # verified 2026-10-20. When bumping, run `curl -fsSL <release jar url> | sha256sum`\n   # and update digest, size and date together. Dockerfile.kicad has no default\n   # for either value; the digest must match the jar served for the version.\n+  # 2.5.0 is class file v69 (Java 25), matching the JDK 25 Dockerfile.kicad installs.\n   kicad:\n     build:\n       context: .\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-001-004",
+          "version": 8,
+          "intent_ref": "CI-M-001-004",
+          "file": "resources/snippets/shared/install-jdk.sh",
+          "diff": "--- a/resources/snippets/shared/install-jdk.sh\n+++ b/resources/snippets/shared/install-jdk.sh\n@@ -1,25 +1,30 @@\n #!/bin/bash\n # Temurin JDK install shared by Dockerfile.java, java-docker, java-angular\n-# (versions from the x-java-toolchain anchor in docker-compose.yml), x86 and\n-# snes (JDK 21 ARG defaults) and kicad (JDK 25 ARG defaults). The script owns\n-# the procedure; each caller owns its pins and passes them as arguments.\n+# (versions from the x-java-toolchain anchor in docker-compose.yml) and by\n+# x86, snes, 68k and kicad (JDK 25 ARG defaults in each Dockerfile). snes\n+# additionally installs a JDK 21 into a temporary target_dir for its Gradle\n+# 8.5 build and deletes it in the same RUN. The script owns the procedure;\n+# each caller owns its pins and passes them as arguments.\n # Callers run it as `bash install-jdk.sh ...`, so the build depends neither on\n # the file mode COPY preserves nor on a chmod layer. A RUN process cannot\n # change image ENV, so each Dockerfile sets JAVA_HOME and PATH itself after\n-# the call. The same applies to install-jdtls.sh and install-lombok.sh.\n+# the call (also for the throwaway install: target_dir is only a location).\n+# The same applies to install-jdtls.sh and install-lombok.sh.\n # (ref: DL-001 in plan-refactor-improvement-work-items.md, DL-002 in plan-refactor-improvement-work-items.md)\n #\n-# Usage: install-jdk.sh <java_lang_version> <adoptium_version> <adoptium_build>\n-#   e.g. install-jdk.sh 21 21.0.10 7\n+# Usage: install-jdk.sh <java_lang_version> <adoptium_version> <adoptium_build> [target_dir]\n+#   e.g. install-jdk.sh 25 25.0.4.1 1\n+#        install-jdk.sh 21 21.0.12.1 1 /tmp/gradle-jdk\n set -eux\n \n-if [ $# -ne 3 ] || [ -z \"$1\" ] || [ -z \"$2\" ] || [ -z \"$3\" ]; then\n-    echo \"Usage: $0 <java_lang_version> <adoptium_version> <adoptium_build>\" >&2\n+if { [ $# -ne 3 ] && [ $# -ne 4 ]; } || [ -z \"$1\" ] || [ -z \"$2\" ] || [ -z \"$3\" ] || { [ $# -eq 4 ] && [ -z \"$4\" ]; }; then\n+    echo \"Usage: $0 <java_lang_version> <adoptium_version> <adoptium_build> [target_dir]\" >&2\n     exit 2\n fi\n \n JAVA_LANG_VERSION=\"$1\"\n ADOPTIUM_VERSION=\"$2\"\n ADOPTIUM_BUILD=\"$3\"\n+TARGET_DIR=\"${4:-/opt/java/openjdk}\"\n \n JDK_BASE_URL=\"https://github.com/adoptium/temurin${JAVA_LANG_VERSION}-binaries/releases/download/jdk-${ADOPTIUM_VERSION}%2B${ADOPTIUM_BUILD}\"\n@@ -30,9 +35,9 @@\n curl -L -o openjdk.tar.gz \"${JDK_URL}\"\n sha256sum -c openjdk.tar.gz.sha256.txt\n-mkdir -p /opt/java/openjdk\n+mkdir -p \"${TARGET_DIR}\"\n # --strip-components=1 drops the archive's versioned top directory so the JDK\n-# lands directly in /opt/java/openjdk, the fixed path JAVA_HOME names.\n-tar -zxvf openjdk.tar.gz -C /opt/java/openjdk --strip-components=1\n+# lands directly in TARGET_DIR (default /opt/java/openjdk, the path JAVA_HOME names).\n+tar -zxvf openjdk.tar.gz -C \"${TARGET_DIR}\" --strip-components=1\n rm openjdk.tar.gz openjdk.tar.gz.sha256.txt\n \n # Class-data-sharing archive for faster JVM start; a failed dump is harmless.\n@@ -41,4 +46,4 @@\n # The dump runs in the same layer as the download: it changes only when the\n # JDK does, so a separate layer would never be reused independently. The\n # cost is a re-download when only this step is edited.\n-/opt/java/openjdk/bin/java -Xshare:dump 2>/dev/null || true\n+\"${TARGET_DIR}/bin/java\" -Xshare:dump 2>/dev/null || true\n",
+          "doc_diff": "--- a/resources/snippets/shared/install-jdk.sh\n+++ b/resources/snippets/shared/install-jdk.sh\n@@ -26,6 +26,7 @@\n ADOPTIUM_VERSION=\"$2\"\n ADOPTIUM_BUILD=\"$3\"\n TARGET_DIR=\"${4:-/opt/java/openjdk}\"\n+# Only the throwaway Gradle JDK in Dockerfile.snes passes a target_dir; every other caller takes the default.\n \n JDK_BASE_URL=\"https://github.com/adoptium/temurin${JAVA_LANG_VERSION}-binaries/releases/download/jdk-${ADOPTIUM_VERSION}%2B${ADOPTIUM_BUILD}\"\n JDK_ASSET=\"OpenJDK${JAVA_LANG_VERSION}U-jdk_x64_linux_hotspot_${ADOPTIUM_VERSION}_${ADOPTIUM_BUILD}.tar.gz\"\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-001-005",
+          "version": 3,
+          "intent_ref": "CI-M-001-005",
+          "file": "resources/snippets/shared/install-jdtls.sh",
+          "diff": "--- a/resources/snippets/shared/install-jdtls.sh\n+++ b/resources/snippets/shared/install-jdtls.sh\n@@ -1,24 +1,28 @@\n #!/bin/bash\n # Eclipse JDT-LS install shared by Dockerfile.java, java-docker and\n # java-angular. The caller owns the version pins (x-java-toolchain anchor in\n-# docker-compose.yml) and the chown to codeuser. (ref: DL-001 in plan-refactor-improvement-work-items.md)\n+# docker-compose.yml, including the sha256 digest) and the chown to codeuser.\n+# (ref: DL-001 in plan-refactor-improvement-work-items.md)\n #\n-# Usage: install-jdtls.sh <jdtls_version> <jdtls_timestamp>\n+# Usage: install-jdtls.sh <jdtls_version> <jdtls_timestamp> <jdtls_sha256>\n+# The download is always checksum-verified.\n set -eux\n \n-if [ $# -ne 2 ] || [ -z \"$1\" ] || [ -z \"$2\" ]; then\n-    echo \"Usage: $0 <jdtls_version> <jdtls_timestamp>\" >&2\n+if [ $# -ne 3 ] || [ -z \"$1\" ] || [ -z \"$2\" ] || [ -z \"$3\" ]; then\n+    echo \"Usage: $0 <jdtls_version> <jdtls_timestamp> <jdtls_sha256>\" >&2\n     exit 2\n fi\n \n JDTLS_VERSION=\"$1\"\n JDTLS_TIMESTAMP=\"$2\"\n-JDTLS_URL=\"http://download.eclipse.org/jdtls/milestones/${JDTLS_VERSION}/jdt-language-server-${JDTLS_VERSION}-${JDTLS_TIMESTAMP}.tar.gz\"\n+JDTLS_SHA256=\"$3\"\n+JDTLS_URL=\"https://download.eclipse.org/jdtls/milestones/${JDTLS_VERSION}/jdt-language-server-${JDTLS_VERSION}-${JDTLS_TIMESTAMP}.tar.gz\"\n # The milestone directory carries the version; the timestamp suffix identifies\n # the build within it and cannot be derived from the version, so both are pins.\n \n mkdir -p /opt/jdtls\n-wget -q -O jdtls.tar.gz \"${JDTLS_URL}\"\n+curl -fsSL -o jdtls.tar.gz \"${JDTLS_URL}\"\n+echo \"${JDTLS_SHA256}  jdtls.tar.gz\" | sha256sum -c -\n # --no-same-owner: the Eclipse tarball carries owner uids around 1001380000,\n # which a user-namespaced (rootless Docker-in-Docker) daemon cannot chown to,\n # so extraction as root fails there without it. The caller chowns /opt/jdtls\n",
+          "doc_diff": "--- a/resources/snippets/shared/install-jdtls.sh\n+++ b/resources/snippets/shared/install-jdtls.sh\n@@ -21,6 +21,9 @@\n # the build within it and cannot be derived from the version, so both are pins.\n \n mkdir -p /opt/jdtls\n+# The digest is pinned by the caller rather than fetched from the .sha256 file\n+# beside the tarball: that file shares the tarball's origin, so it would not\n+# detect a tampered download.\n curl -fsSL -o jdtls.tar.gz \"${JDTLS_URL}\"\n echo \"${JDTLS_SHA256}  jdtls.tar.gz\" | sha256sum -c -\n # --no-same-owner: the Eclipse tarball carries owner uids around 1001380000,\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-001-006",
+          "version": 7,
+          "intent_ref": "CI-M-001-006",
+          "file": "Dockerfile.java",
+          "diff": "--- a/Dockerfile.java\n+++ b/Dockerfile.java\n@@ -3,7 +3,7 @@\n \n USER root\n \n-# Java 21 LTS configuration\n+# Java 25 LTS configuration\n # Values come from the x-java-toolchain anchor in docker-compose.yml (single\n # source of truth across java, java-docker, java-angular). (ref: DL-001)\n # Builds go through\n@@ -17,6 +17,7 @@\n # Eclipse JDT LS configuration\n ARG JDTLS_VERSION\n ARG JDTLS_TIMESTAMP\n+ARG JDTLS_SHA256\n \n # Lombok agent for JDT-LS upstream mode; the digest comes from the compose anchor.\n ARG LOMBOK_VERSION\n@@ -26,6 +27,6 @@\n # the anchor with a stale default. (ref: DL-002)\n RUN test -n \"${JAVA_LANG_VERSION}\" && test -n \"${ADOPTIUM_VERSION}\" && test -n \"${ADOPTIUM_BUILD}\" \\\n-    && test -n \"${JDTLS_VERSION}\" && test -n \"${JDTLS_TIMESTAMP}\" \\\n+    && test -n \"${JDTLS_VERSION}\" && test -n \"${JDTLS_TIMESTAMP}\" && test -n \"${JDTLS_SHA256}\" \\\n     && test -n \"${LOMBOK_VERSION}\" && test -n \"${LOMBOK_SHA256}\" \\\n     || { echo \"ERROR: Java toolchain ARGs unset -- build via ./build.sh (compose provides them)\"; exit 1; }\n \n@@ -43,7 +44,7 @@\n ENV JAVA_HOME=/opt/java/openjdk\n ENV PATH=\"${JAVA_HOME}/bin:${PATH}\"\n \n-RUN bash /usr/local/share/claude-env/install/install-jdtls.sh \"${JDTLS_VERSION}\" \"${JDTLS_TIMESTAMP}\"\n+RUN bash /usr/local/share/claude-env/install/install-jdtls.sh \"${JDTLS_VERSION}\" \"${JDTLS_TIMESTAMP}\" \"${JDTLS_SHA256}\"\n \n # Serena's upstream JDT-LS mode needs jdtls_path and lombok_path together;\n # otherwise it downloads the vscode-java bundle into $SERENA_HOME. Lombok lives\n",
+          "doc_diff": "--- a/Dockerfile.java\n+++ b/Dockerfile.java\n@@ -17,6 +17,7 @@\n # Eclipse JDT LS configuration\n ARG JDTLS_VERSION\n ARG JDTLS_TIMESTAMP\n+# JDTLS_SHA256 is pinned in the compose anchor: the .sha256 file beside the tarball shares its origin.\n ARG JDTLS_SHA256\n \n # Lombok agent for JDT-LS upstream mode; the digest comes from the compose anchor.\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-001-007",
+          "version": 7,
+          "intent_ref": "CI-M-001-007",
+          "file": "Dockerfile.java-docker",
+          "diff": "--- a/Dockerfile.java-docker\n+++ b/Dockerfile.java-docker\n@@ -10,7 +10,7 @@\n \n USER root\n \n-# Java 21 LTS configuration -- same pins and calls as Dockerfile.java. Values come from the\n+# Java 25 LTS configuration -- same pins and calls as Dockerfile.java. Values come from the\n # x-java-toolchain anchor in docker-compose.yml (single source of truth across\n # java, java-docker, java-angular). (ref: DL-001)\n # Builds go through ./build.sh -- a bare\n@@ -22,6 +22,7 @@\n # Eclipse JDT LS configuration\n ARG JDTLS_VERSION\n ARG JDTLS_TIMESTAMP\n+ARG JDTLS_SHA256\n \n # Lombok agent for JDT-LS upstream mode; the digest comes from the compose anchor.\n ARG LOMBOK_VERSION\n@@ -30,6 +31,6 @@\n # the anchor with a stale default. (ref: DL-002)\n RUN test -n \"${JAVA_LANG_VERSION}\" && test -n \"${ADOPTIUM_VERSION}\" && test -n \"${ADOPTIUM_BUILD}\" \\\n-    && test -n \"${JDTLS_VERSION}\" && test -n \"${JDTLS_TIMESTAMP}\" \\\n+    && test -n \"${JDTLS_VERSION}\" && test -n \"${JDTLS_TIMESTAMP}\" && test -n \"${JDTLS_SHA256}\" \\\n     && test -n \"${LOMBOK_VERSION}\" && test -n \"${LOMBOK_SHA256}\" \\\n     || { echo \"ERROR: Java toolchain ARGs unset -- build via ./build.sh (compose provides them)\"; exit 1; }\n \n@@ -48,7 +49,7 @@\n ENV JAVA_HOME=/opt/java/openjdk\n ENV PATH=\"${JAVA_HOME}/bin:${PATH}\"\n \n-RUN bash /usr/local/share/claude-env/install/install-jdtls.sh \"${JDTLS_VERSION}\" \"${JDTLS_TIMESTAMP}\"\n+RUN bash /usr/local/share/claude-env/install/install-jdtls.sh \"${JDTLS_VERSION}\" \"${JDTLS_TIMESTAMP}\" \"${JDTLS_SHA256}\"\n \n # Serena's upstream JDT-LS mode needs jdtls_path and lombok_path together;\n # otherwise it downloads the vscode-java bundle into $SERENA_HOME. Lombok lives\n",
+          "doc_diff": "--- a/Dockerfile.java-docker\n+++ b/Dockerfile.java-docker\n@@ -22,6 +22,7 @@\n # Eclipse JDT LS configuration\n ARG JDTLS_VERSION\n ARG JDTLS_TIMESTAMP\n+# JDTLS_SHA256 is pinned in the compose anchor: the .sha256 file beside the tarball shares its origin.\n ARG JDTLS_SHA256\n \n # Lombok agent for JDT-LS upstream mode; the digest comes from the compose anchor.\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-001-008",
+          "version": 7,
+          "intent_ref": "CI-M-001-008",
+          "file": "Dockerfile.java-angular",
+          "diff": "--- a/Dockerfile.java-angular\n+++ b/Dockerfile.java-angular\n@@ -15,7 +15,7 @@\n \n USER root\n \n-# Java 21 LTS configuration\n+# Java 25 LTS configuration\n # Values come from the x-java-toolchain anchor in docker-compose.yml (single\n # source of truth across java, java-docker, java-angular). (ref: DL-001 in plan-docker-angular-implementation.md)\n # Builds go through\n@@ -27,6 +27,7 @@\n # Eclipse JDT LS configuration\n ARG JDTLS_VERSION\n ARG JDTLS_TIMESTAMP\n+ARG JDTLS_SHA256\n \n # Lombok agent for JDT-LS upstream mode; the digest comes from the compose anchor.\n ARG LOMBOK_VERSION\n@@ -35,6 +36,6 @@\n # the anchor with a stale default. (ref: DL-002 in plan-docker-angular-implementation.md)\n RUN test -n \"${JAVA_LANG_VERSION}\" && test -n \"${ADOPTIUM_VERSION}\" && test -n \"${ADOPTIUM_BUILD}\" \\\n-    && test -n \"${JDTLS_VERSION}\" && test -n \"${JDTLS_TIMESTAMP}\" \\\n+    && test -n \"${JDTLS_VERSION}\" && test -n \"${JDTLS_TIMESTAMP}\" && test -n \"${JDTLS_SHA256}\" \\\n     && test -n \"${LOMBOK_VERSION}\" && test -n \"${LOMBOK_SHA256}\" \\\n     || { echo \"ERROR: Java toolchain ARGs unset -- build via ./build.sh (compose provides them)\"; exit 1; }\n \n@@ -53,7 +54,7 @@\n ENV JAVA_HOME=/opt/java/openjdk\n ENV PATH=\"${JAVA_HOME}/bin:${PATH}\"\n \n-RUN bash /usr/local/share/claude-env/install/install-jdtls.sh \"${JDTLS_VERSION}\" \"${JDTLS_TIMESTAMP}\"\n+RUN bash /usr/local/share/claude-env/install/install-jdtls.sh \"${JDTLS_VERSION}\" \"${JDTLS_TIMESTAMP}\" \"${JDTLS_SHA256}\"\n \n # Serena's upstream JDT-LS mode needs jdtls_path and lombok_path together;\n # otherwise it downloads the vscode-java bundle into $SERENA_HOME. Lombok lives\n",
+          "doc_diff": "--- a/Dockerfile.java-angular\n+++ b/Dockerfile.java-angular\n@@ -27,6 +27,7 @@\n # Eclipse JDT LS configuration\n ARG JDTLS_VERSION\n ARG JDTLS_TIMESTAMP\n+# JDTLS_SHA256 is pinned in the compose anchor: the .sha256 file beside the tarball shares its origin.\n ARG JDTLS_SHA256\n \n # Lombok agent for JDT-LS upstream mode; the digest comes from the compose anchor.\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-001-009",
+          "version": 7,
+          "intent_ref": "CI-M-001-009",
+          "file": "resources/tools/java.md",
+          "diff": "--- a/resources/tools/java.md\n+++ b/resources/tools/java.md\n@@ -7,6 +7,6 @@\n | Tool | What | Use when |\n | --- | --- | --- |\n-| `java` `javac` `jar` | Temurin JDK 21 at /opt/java/openjdk | Compiling, running, or packaging Java code |\n+| `java` `javac` `jar` | Temurin JDK 25 at /opt/java/openjdk | Compiling, running, or packaging Java code |\n | `mvn` | Maven; `~/.m2` persisted across launches | Building or resolving dependencies for a Maven project |\n \n ## Environment (java)\n@@ -20,3 +20,4 @@\n - Serena runs JDT-LS with a cold start that can exceed its 10s timeout on first index; rerun `serena project index` if it warns.\n - No Gradle is baked into the image; use the project's own `gradlew`.\n+- apt Maven on JDK 25 prints `sun.misc.Unsafe` deprecation WARNING lines from its bundled guava; they are cosmetic and do not indicate a build failure.\n - Presence on PATH is what the build verifies; it does not guarantee a listed tool succeeds for every invocation.\n",
+          "doc_diff": "--- a/resources/tools/java.md\n+++ b/resources/tools/java.md\n@@ -20,4 +20,5 @@\n - Serena runs JDT-LS with a cold start that can exceed its 10s timeout on first index; rerun `serena project index` if it warns.\n - No Gradle is baked into the image; use the project's own `gradlew`.\n - apt Maven on JDK 25 prints `sun.misc.Unsafe` deprecation WARNING lines from its bundled guava; they are cosmetic and do not indicate a build failure.\n+- JDT-LS needs a Java 21 or newer runtime and runs on this JDK 25.\n - Presence on PATH is what the build verifies; it does not guarantee a listed tool succeeds for every invocation.\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-001-010",
+          "version": 8,
+          "intent_ref": "CI-M-001-010",
+          "file": "resources/tools/java-docker.md",
+          "diff": "--- a/resources/tools/java-docker.md\n+++ b/resources/tools/java-docker.md\n@@ -6,6 +6,6 @@\n | Tool | What | Use when |\n | --- | --- | --- |\n-| `java` `javac` `jar` | Temurin JDK 21 at /opt/java/openjdk | Compiling, running, or packaging Java code |\n+| `java` `javac` `jar` | Temurin JDK 25 at /opt/java/openjdk | Compiling, running, or packaging Java code |\n | `mvn` | Maven; `~/.m2` persisted across launches | Building or resolving dependencies for a Maven project |\n | `docker` `dockerd-rootless.sh` | Engine CLI with `docker compose` plugin; rootless daemon started by the entrypoint | Building images, running Testcontainers, Quarkus Dev Services |\n \n@@ -22,4 +22,5 @@\n - Serena runs JDT-LS from /opt/jdtls in upstream mode (2G heap, Lombok at /opt/lombok/lombok.jar).\n - Testcontainers and Quarkus Dev Services find the daemon through `DOCKER_HOST` with no extra config.\n+- apt Maven on JDK 25 prints `sun.misc.Unsafe` deprecation WARNING lines from its bundled guava; they are cosmetic and do not indicate a build failure.\n - Host-published ports are 8080 and 5005 only.\n - Inner daemon storage persists in /workspace/.claudeproject/docker.\n",
+          "doc_diff": "--- a/resources/tools/java-docker.md\n+++ b/resources/tools/java-docker.md\n@@ -24,6 +24,7 @@\n - Serena runs JDT-LS from /opt/jdtls in upstream mode (2G heap, Lombok at /opt/lombok/lombok.jar).\n - Testcontainers and Quarkus Dev Services find the daemon through `DOCKER_HOST` with no extra config.\n - apt Maven on JDK 25 prints `sun.misc.Unsafe` deprecation WARNING lines from its bundled guava; they are cosmetic and do not indicate a build failure.\n+- Lombok 1.18.48 supports JDK 25, so annotation processing works under the image JDK.\n - Host-published ports are 8080 and 5005 only.\n - Inner daemon storage persists in /workspace/.claudeproject/docker.\n - Read /usr/local/share/claude-env/tools/java-docker-notes.md when running Quarkus dev mode, Testcontainers, or debugging container-died errors.\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-001-011",
+          "version": 8,
+          "intent_ref": "CI-M-001-011",
+          "file": "resources/tools/java-angular.md",
+          "diff": "--- a/resources/tools/java-angular.md\n+++ b/resources/tools/java-angular.md\n@@ -8,7 +8,7 @@\n | Tool | What | Use when |\n | --- | --- | --- |\n-| `java` `javac` `jar` | Temurin JDK 21 at /opt/java/openjdk | Compiling, running, or packaging Java code |\n+| `java` `javac` `jar` | Temurin JDK 25 at /opt/java/openjdk | Compiling, running, or packaging Java code |\n | `mvn` | Maven; `~/.m2` persisted across launches | Building or resolving dependencies for a Maven project |\n | `node` `npm` `npx` | Node 24 at /opt/node, shadows the base image's apt Node | Running the Angular dev server, npm scripts |\n | `ng` | Global Angular CLI pinned to a major; delegates to the project-local CLI inside a project | Scaffolding or running Angular commands |\n \n@@ -24,4 +24,5 @@\n - Serena runs JDT-LS from /opt/jdtls (upstream mode, 2G heap, Lombok in /opt/lombok).\n - `ng serve --host 0.0.0.0` is required to reach port 4200 from the host.\n+- apt Maven on JDK 25 prints `sun.misc.Unsafe` deprecation WARNING lines from its bundled guava; they are cosmetic and do not indicate a build failure.\n - Global installs must use `sudo /opt/node/bin/npm install -g <pkg>`; a bare `sudo npm install -g` resolves the apt npm instead.\n - Angular LS in Serena stays degraded until `npm ci` has run in the project.\n",
+          "doc_diff": "--- a/resources/tools/java-angular.md\n+++ b/resources/tools/java-angular.md\n@@ -24,6 +24,7 @@\n - Serena runs JDT-LS from /opt/jdtls (upstream mode, 2G heap, Lombok in /opt/lombok).\n - `ng serve --host 0.0.0.0` is required to reach port 4200 from the host.\n - apt Maven on JDK 25 prints `sun.misc.Unsafe` deprecation WARNING lines from its bundled guava; they are cosmetic and do not indicate a build failure.\n+- Lombok 1.18.48 supports JDK 25, so annotation processing works under the image JDK.\n - Global installs must use `sudo /opt/node/bin/npm install -g <pkg>`; a bare `sudo npm install -g` resolves the apt npm instead.\n - Angular LS in Serena stays degraded until `npm ci` has run in the project.\n - Read /usr/local/share/claude-env/tools/java-angular-notes.md when setting up the dev server, proxying /api, choosing a test runner, or scaffolding another Angular major.\n",
+          "comments": ""
+        }
+      ],
+      "documentation": {
+        "module_comment": null,
+        "docstrings": [],
+        "function_blocks": [],
+        "inline_comments": []
+      },
+      "is_documentation_only": false,
+      "delegated_to": null
+    },
+    {
+      "id": "M-002",
+      "version": 1,
+      "number": 2,
+      "name": "Ghidra+REA variants x86 and 68k on JDK 25",
+      "files": [
+        "Dockerfile.x86",
+        "Dockerfile.68k"
+      ],
+      "flags": [],
+      "requirements": [
+        "x86 and 68k run Ghidra 12.1.4 and REA 6.7.0 on Temurin 25.0.4.1+1"
+      ],
+      "acceptance_criteria": [
+        "`./build.sh m002 x86` and `./build.sh m002 68k` exit 0",
+        "`docker run --rm --entrypoint bash claude-env-x86:m002 -c 'java -version 2>&1'` contains 25.0.4.1+1; same for 68k",
+        "`docker run --rm --entrypoint bash claude-env-x86:m002 -c 'rea doctor --provider ghidra --json'` exits 0 and reports Ghidra 12.1.4 usable; same for 68k",
+        "`docker run --rm --entrypoint bash claude-env-x86:m002 -c 'rea mcp doctor --json'` exits 0",
+        "`docker run --rm --entrypoint bash claude-env-x86:m002 -c 'mkdir -p /tmp/p && analyzeHeadless /tmp/p t -import /usr/bin/true -deleteProject'` exits 0 and logs analysis complete",
+        "`docker run --rm --entrypoint bash claude-env-68k:m002 -c 'mkdir -p /tmp/p && head -c 4096 /dev/urandom > /tmp/r.bin && analyzeHeadless /tmp/p t -import /tmp/r.bin -processor 68000:BE:32:default -loader BinaryLoader -deleteProject'` exits 0"
+      ],
+      "tests": [
+        "integration: image builds; smoke: REA doctors and analyzeHeadless imports on JDK 25"
+      ],
+      "code_intents": [
+        {
+          "id": "CI-M-002-001",
+          "version": 1,
+          "file": "Dockerfile.x86",
+          "function": null,
+          "behavior": "JDK ARG defaults: JAVA_LANG_VERSION=25, ADOPTIUM_VERSION=25.0.4.1, ADOPTIUM_BUILD=1. Comment beside the install-jdk.sh COPY notes Ghidra 12.1.4 declares no maximum Java version and runs on 25 (upstream issue #9495), and REA compiles its Ghidra bridge with this JDK's javac. Nothing else changes.",
+          "decision_refs": [
+            "DL-001",
+            "DL-002"
+          ]
+        },
+        {
+          "id": "CI-M-002-002",
+          "version": 1,
+          "file": "Dockerfile.68k",
+          "function": null,
+          "behavior": "JDK ARG defaults: JAVA_LANG_VERSION=25, ADOPTIUM_VERSION=25.0.4.1, ADOPTIUM_BUILD=1; the preceding comment reads 'same values as x86, snes and kicad'. Nothing else changes.",
+          "decision_refs": [
+            "DL-001",
+            "DL-002"
+          ]
+        }
+      ],
+      "code_changes": [
+        {
+          "id": "CC-M-002-001",
+          "version": 7,
+          "intent_ref": "CI-M-002-001",
+          "file": "Dockerfile.x86",
+          "diff": "--- a/Dockerfile.x86\n+++ b/Dockerfile.x86\n@@ -3,9 +3,11 @@\n \n USER root\n \n-ARG JAVA_LANG_VERSION=21\n-ARG ADOPTIUM_VERSION=21.0.10\n-ARG ADOPTIUM_BUILD=7\n+# Ghidra 12.1.4 declares no maximum Java version and runs on JDK 25 (upstream\n+# issue #9495); REA compiles its Ghidra bridge with this JDK's javac.\n+ARG JAVA_LANG_VERSION=25\n+ARG ADOPTIUM_VERSION=25.0.4.1\n+ARG ADOPTIUM_BUILD=1\n \n # Ghidra and REA pins come from the x-ghidra-toolchain and x-rea-toolchain\n # anchors in docker-compose.yml, shared with snes (Ghidra) and 68k (both).\n",
+          "doc_diff": "--- a/Dockerfile.x86\n+++ b/Dockerfile.x86\n@@ -5,6 +5,7 @@\n \n # Ghidra 12.1.4 declares no maximum Java version and runs on JDK 25 (upstream\n # issue #9495); REA compiles its Ghidra bridge with this JDK's javac.\n+# The full JDK (not a JRE) is required for that javac step.\n ARG JAVA_LANG_VERSION=25\n ARG ADOPTIUM_VERSION=25.0.4.1\n ARG ADOPTIUM_BUILD=1\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-002-002",
+          "version": 7,
+          "intent_ref": "CI-M-002-002",
+          "file": "Dockerfile.68k",
+          "diff": "--- a/Dockerfile.68k\n+++ b/Dockerfile.68k\n@@ -6,10 +6,10 @@\n ENV VLINK_URL=http://sun.hasenbraten.de/vlink/release/vlink.tar.gz\n \n-# JDK pins are ARG defaults (same values as x86 and snes); the JDK exists\n+# JDK pins are ARG defaults (same values as x86, snes and kicad); the JDK exists\n # here only for Ghidra, which REA's raw-binary m68k mode drives.\n-ARG JAVA_LANG_VERSION=21\n-ARG ADOPTIUM_VERSION=21.0.10\n-ARG ADOPTIUM_BUILD=7\n+ARG JAVA_LANG_VERSION=25\n+ARG ADOPTIUM_VERSION=25.0.4.1\n+ARG ADOPTIUM_BUILD=1\n \n # Ghidra and REA pins come from the x-ghidra-toolchain and x-rea-toolchain\n # anchors in docker-compose.yml, shared with x86 and snes. No defaults here:\n",
+          "doc_diff": "--- a/Dockerfile.68k\n+++ b/Dockerfile.68k\n@@ -7,6 +7,7 @@\n \n # JDK pins are ARG defaults (same values as x86, snes and kicad); the JDK exists\n # here only for Ghidra, which REA's raw-binary m68k mode drives.\n+# Ghidra 12.1.4 declares no maximum Java version, so JDK 25 is within its range.\n ARG JAVA_LANG_VERSION=25\n ARG ADOPTIUM_VERSION=25.0.4.1\n ARG ADOPTIUM_BUILD=1\n",
+          "comments": ""
+        }
+      ],
+      "documentation": {
+        "module_comment": null,
+        "docstrings": [],
+        "function_blocks": [],
+        "inline_comments": []
+      },
+      "is_documentation_only": false,
+      "delegated_to": null
+    },
+    {
+      "id": "M-003",
+      "version": 2,
+      "number": 3,
+      "name": "snes on JDK 25 with throwaway JDK 21 for the SnesLoader Gradle build",
+      "files": [
+        "Dockerfile.snes"
+      ],
+      "flags": [],
+      "requirements": [
+        "snes image JDK is Temurin 25.0.4.1+1; SnesLoader builds on a JDK 21.0.12.1+1 that is absent from the final image",
+        "65816 cspec patch, grep guard and sleigh compile keep working"
+      ],
+      "acceptance_criteria": [
+        "`./build.sh m003 snes` exits 0 and its log shows the gradle-jdk sidecar `openjdk.tar.gz: OK` and BUILD SUCCESSFUL",
+        "`docker run --rm --entrypoint bash claude-env-snes:m003 -c 'java -version 2>&1; test ! -e /tmp/gradle-jdk'` prints 25.0.4.1+1 and exits 0",
+        "`docker run --rm --entrypoint bash claude-env-snes:m003 -c 'test -f /opt/ghidra/Ghidra/Processors/65816/data/languages/65816.sla && test -f /opt/ghidra/Ghidra/Extensions/SnesLoader/extension.properties'` exits 0",
+        "In claude-env-snes:m003, analyzeHeadless imports a 32 KiB zero-filled file with -processor set to the 65816 language id read from /opt/ghidra/Ghidra/Processors/65816/data/languages/65816.ldefs and -deleteProject, exit 0",
+        "Before editing Dockerfile.snes, `./build.sh m003base snes` builds the baseline from the post-W-001 tree; after the edit, the `docker history --format '{{.Size}}\\t{{.CreatedBy}}'` row whose CreatedBy contains gradlew is at most 50 MB larger in claude-env-snes:m003 than in claude-env-snes:m003base (DL-013: a leaked JDK 21 adds ~300 MB unpacked)"
+      ],
+      "tests": [
+        "integration: image build incl. Gradle on JDK 21 and sleigh on JDK 25; smoke: 65816 import"
+      ],
+      "code_intents": [
+        {
+          "id": "CI-M-003-001",
+          "version": 1,
+          "file": "Dockerfile.snes",
+          "function": "ARG block",
+          "behavior": "Image JDK ARG defaults: JAVA_LANG_VERSION=25, ADOPTIUM_VERSION=25.0.4.1, ADOPTIUM_BUILD=1. Separate ARG defaults for the build-only JDK: GRADLE_JDK_LANG_VERSION=21, GRADLE_JDK_VERSION=21.0.12.1, GRADLE_JDK_BUILD=1, with a comment: ghidra-snes-loader's Gradle 8.5 wrapper cannot run on JDK 25 (Gradle 9.1+ needed), so the extension builds on a JDK 21 that never reaches the image; drop these ARGs once a SnesLoader release ships a Gradle 9.1+ wrapper.",
+          "decision_refs": [
+            "DL-001",
+            "DL-003"
+          ]
+        },
+        {
+          "id": "CI-M-003-002",
+          "version": 1,
+          "file": "Dockerfile.snes",
+          "function": "SNES toolchain RUN",
+          "behavior": "Toolchain RUN (the one that clones SnesLoader): after the empty-ref guard and before the clone, runs `bash /usr/local/share/claude-env/install/install-jdk.sh \"${GRADLE_JDK_LANG_VERSION}\" \"${GRADLE_JDK_VERSION}\" \"${GRADLE_JDK_BUILD}\" /tmp/gradle-jdk`; the gradlew line runs with JAVA_HOME=/tmp/gradle-jdk and GHIDRA_INSTALL_DIR=/opt/ghidra; the final rm -rf list adds /tmp/gradle-jdk. The 65816.cspec grep guard, sed patch and sleigh call stay unchanged and run on the image JDK 25 (sleigh is the Ghidra 12.1.4-on-25 check at build time). The block comment above the RUN gains one sentence on the throwaway JDK.",
+          "decision_refs": [
+            "DL-003",
+            "DL-004"
+          ]
+        }
+      ],
+      "code_changes": [
+        {
+          "id": "CC-M-003-001",
+          "version": 7,
+          "intent_ref": "CI-M-003-001",
+          "file": "Dockerfile.snes",
+          "diff": "--- a/Dockerfile.snes\n+++ b/Dockerfile.snes\n@@ -3,9 +3,16 @@\n \n USER root\n \n-ARG JAVA_LANG_VERSION=21\n-ARG ADOPTIUM_VERSION=21.0.10\n-ARG ADOPTIUM_BUILD=7\n+ARG JAVA_LANG_VERSION=25\n+ARG ADOPTIUM_VERSION=25.0.4.1\n+ARG ADOPTIUM_BUILD=1\n+\n+# ghidra-snes-loader's Gradle 8.5 wrapper cannot run on JDK 25 (Gradle 9.1+\n+# needed), so the extension builds on a JDK 21 that never reaches the image.\n+# Drop these ARGs once a SnesLoader release ships a Gradle 9.1+ wrapper.\n+ARG GRADLE_JDK_LANG_VERSION=21\n+ARG GRADLE_JDK_VERSION=21.0.12.1\n+ARG GRADLE_JDK_BUILD=1\n \n # Ghidra pins come from the x-ghidra-toolchain anchor in docker-compose.yml,\n # shared with x86 and 68k. No defaults here: a bare `docker build` fails in\n",
+          "doc_diff": "--- a/Dockerfile.snes\n+++ b/Dockerfile.snes\n@@ -10,6 +10,9 @@\n # ghidra-snes-loader's Gradle 8.5 wrapper cannot run on JDK 25 (Gradle 9.1+\n # needed), so the extension builds on a JDK 21 that never reaches the image.\n # Drop these ARGs once a SnesLoader release ships a Gradle 9.1+ wrapper.\n+# 21.0.12.1 is the newest Temurin 21. The build JVM executes downloaded Gradle\n+# code, so it carries current security fixes. Like the image JDK it is a\n+# 4-component respin that resolves through the same URL template.\n ARG GRADLE_JDK_LANG_VERSION=21\n ARG GRADLE_JDK_VERSION=21.0.12.1\n ARG GRADLE_JDK_BUILD=1\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-003-002",
+          "version": 7,
+          "intent_ref": "CI-M-003-002",
+          "file": "Dockerfile.snes",
+          "diff": "--- a/Dockerfile.snes\n+++ b/Dockerfile.snes\n@@ -50,10 +50,13 @@\n # and every 65816 import fails with 'Compiler spec \"default\" is not\n # supported'. The grep guard fails the build once upstream drops the\n # attribute, so this patch is removed rather than left matching nothing.\n+# The gradlew step runs on a throwaway JDK 21 in /tmp/gradle-jdk, installed\n+# and deleted inside this RUN so it never reaches an image layer.\n RUN set -eux; \\\n     test -n \"${SNES_LOADER_REF}\" && test -n \"${GHIDRA_65816_REF}\" || { echo \"ERROR: SNES_LOADER_REF / GHIDRA_65816_REF are empty -- pins live in the snes service args of docker-compose.yml\"; exit 1; }; \\\n+    bash /usr/local/share/claude-env/install/install-jdk.sh \"${GRADLE_JDK_LANG_VERSION}\" \"${GRADLE_JDK_VERSION}\" \"${GRADLE_JDK_BUILD}\" /tmp/gradle-jdk; \\\n     git clone --depth 1 --branch \"${SNES_LOADER_REF}\" \"${SNES_LOADER_REPO}\" /tmp/ghidra-snes-loader; \\\n     cd /tmp/ghidra-snes-loader/SnesLoader; \\\n-    GHIDRA_INSTALL_DIR=/opt/ghidra ./gradlew buildExtension; \\\n+    JAVA_HOME=/tmp/gradle-jdk GHIDRA_INSTALL_DIR=/opt/ghidra ./gradlew buildExtension; \\\n     mkdir -p /opt/ghidra/Ghidra/Extensions/SnesLoader; \\\n     unzip -q dist/ghidra_*_SnesLoader.zip -d /opt/ghidra/Ghidra/Extensions/SnesLoader; \\\n@@ -76,5 +79,5 @@\n     mkdir -p /opt/ghidra/Ghidra/Scripts; \\\n-    rm -rf /tmp/ghidra-snes-loader /tmp/ghidra-65816 /root/.gradle \\\n+    rm -rf /tmp/ghidra-snes-loader /tmp/ghidra-65816 /tmp/gradle-jdk /root/.gradle \\\n            /opt/ghidra/Ghidra/Processors/65816/.git\n \n RUN chown -R codeuser:codeuser /opt/ghidra\n",
+          "doc_diff": "--- a/Dockerfile.snes\n+++ b/Dockerfile.snes\n@@ -52,6 +52,7 @@\n # attribute, so this patch is removed rather than left matching nothing.\n # The gradlew step runs on a throwaway JDK 21 in /tmp/gradle-jdk, installed\n # and deleted inside this RUN so it never reaches an image layer.\n+# Ghidra's compiler level is 21, so the built extension loads on the image's JDK 25.\n RUN set -eux; \\\n     test -n \"${SNES_LOADER_REF}\" && test -n \"${GHIDRA_65816_REF}\" || { echo \"ERROR: SNES_LOADER_REF / GHIDRA_65816_REF are empty -- pins live in the snes service args of docker-compose.yml\"; exit 1; }; \\\n     bash /usr/local/share/claude-env/install/install-jdk.sh \"${GRADLE_JDK_LANG_VERSION}\" \"${GRADLE_JDK_VERSION}\" \"${GRADLE_JDK_BUILD}\" /tmp/gradle-jdk; \\\n",
+          "comments": ""
+        }
+      ],
+      "documentation": {
+        "module_comment": null,
+        "docstrings": [],
+        "function_blocks": [],
+        "inline_comments": []
+      },
+      "is_documentation_only": false,
+      "delegated_to": null
+    },
+    {
+      "id": "M-004",
+      "version": 1,
+      "number": 4,
+      "name": "kicad: JDK 25.0.4.1+1, freerouting 2.5.0, KiCAD-MCP-Server v2.8.2 commit pin",
+      "files": [
+        "Dockerfile.kicad"
+      ],
+      "flags": [],
+      "requirements": [
+        "kicad runs Temurin 25.0.4.1+1, freerouting 2.5.0 and KiCAD-MCP-Server at commit 670d2a9c"
+      ],
+      "acceptance_criteria": [
+        "`./build.sh m004 kicad` exits 0 (sha256 check, size check, class-version guard, import pcbnew, dist/index.js, check-tools.sh)",
+        "`docker run --rm --entrypoint bash claude-env-kicad:m004 -c 'java -version 2>&1; git -C /opt/kicad-mcp rev-parse HEAD'` prints 25.0.4.1+1 and 670d2a9c48e1588f2e07edaf656b5e301fc55a50",
+        "`docker run --rm --entrypoint bash claude-env-kicad:m004 -c 'java -Djava.awt.headless=true -jar /opt/freerouting/freerouting.jar --version'` reports 2.5.0",
+        "In claude-env-kicad:m004, kicad-autoroute on a copy of a .kicad_pcb from /usr/share/kicad/demos (if the demos package is present) or any small two-net board produces a routed board and exits 0",
+        "`docker run --rm --entrypoint bash claude-env-kicad:m004 -c 'timeout 10 node /opt/kicad-mcp/dist/index.js </dev/null'` starts without a module-resolution error"
+      ],
+      "tests": [
+        "integration: image build; smoke: freerouting version, MCP start, end-to-end autoroute"
+      ],
+      "code_intents": [
+        {
+          "id": "CI-M-004-001",
+          "version": 1,
+          "file": "Dockerfile.kicad",
+          "function": null,
+          "behavior": "JDK ARG defaults: JAVA_LANG_VERSION=25, ADOPTIUM_VERSION=25.0.4.1, ADOPTIUM_BUILD=1. KI-005 header note and the autorouting-section comment say freerouting 2.x from 2.2 on (2.5.0 pinned) is compiled for Java 25 (class file v69). The 'JDK too old' UnsupportedClassVersionError guard RUN is unchanged.",
+          "decision_refs": [
+            "DL-001",
+            "DL-009"
+          ]
+        },
+        {
+          "id": "CI-M-004-002",
+          "version": 2,
+          "file": "Dockerfile.kicad",
+          "function": null,
+          "behavior": "KICAD_MCP_REF ARG default is 670d2a9c48e1588f2e07edaf656b5e301fc55a50; the comment above it says this is the commit tag v2.8.2 points to, pinned as a sha because tags can move, overridable with --build-arg KICAD_MCP_REF=<sha|tag>; the stale '2.1.0-alpha' and 'defaults to main' text is gone. Clone/checkout/npm build RUN unchanged. If the v2.8.2 build fails (R-005), the developer sets the default to cbb59a6203997f5e916be7e0480d63fe5519134a (main HEAD, 4 commits after v2.8.2, the commit an unpinned main build resolves to today) and states that in the comment; second fallback b97898ae36fccd0fc322e1ee7edc9369685ed01d (tag v2.8.1 peeled).",
+          "decision_refs": [
+            "DL-009"
+          ]
+        }
+      ],
+      "code_changes": [
+        {
+          "id": "CC-M-004-001",
+          "version": 8,
+          "intent_ref": "CI-M-004-001",
+          "file": "Dockerfile.kicad",
+          "diff": "--- a/Dockerfile.kicad\n+++ b/Dockerfile.kicad\n@@ -26,6 +26,6 @@\n #            is the de-facto tool. Install Temurin JDK (java-variant pattern) and bake a\n #            pinned, checksum-able freerouting.jar (gowin download pattern). NOTE: the JDK\n-#            major MUST match what freerouting was compiled for -- freerouting 2.2.x needs\n-#            Java 25, not the \"Java 21\" some older docs cite (verified at runtime). The\n+#            major MUST match what freerouting was compiled for -- freerouting 2.x from 2.2\n+#            on (2.5.0 pinned) needs Java 25, not the \"Java 21\" some older docs cite (verified at runtime). The\n #            Docker-in-Docker option is intentionally NOT used -- JDK + JAR is self-sufficient.\n # ref:KI-006 freerouting is headless-capable (-de in.dsn -do out.ses -mp N), but its AWT\n@@ -85,9 +85,9 @@\n # --- Autorouting toolchain (freerouting) --------------------------------------\n-# Temurin JDK 25 -- freerouting 2.2.x is compiled for Java 25 (class file v69); a\n+# Temurin JDK 25 -- freerouting 2.x from 2.2 on (2.5.0 pinned) is compiled for Java 25 (class file v69); a\n # JDK 21 runtime fails with UnsupportedClassVersionError. Installed by the shared\n # install-jdk.sh. Pin via --build-arg ADOPTIUM_VERSION/ADOPTIUM_BUILD. (ref: KI-005)\n ARG JAVA_LANG_VERSION=25\n-ARG ADOPTIUM_VERSION=25.0.3\n-ARG ADOPTIUM_BUILD=9\n+ARG ADOPTIUM_VERSION=25.0.4.1\n+ARG ADOPTIUM_BUILD=1\n \n # The pins above are ARG defaults here; the Java variants run the same\n",
+          "doc_diff": "--- a/Dockerfile.kicad\n+++ b/Dockerfile.kicad\n@@ -86,6 +86,7 @@\n # Temurin JDK 25 -- freerouting 2.x from 2.2 on (2.5.0 pinned) is compiled for Java 25 (class file v69); a\n # JDK 21 runtime fails with UnsupportedClassVersionError. Installed by the shared\n # install-jdk.sh. Pin via --build-arg ADOPTIUM_VERSION/ADOPTIUM_BUILD. (ref: KI-005)\n+# 25.0.4.1+1 is the Temurin 25 build the other JDK-bearing variants install.\n ARG JAVA_LANG_VERSION=25\n ARG ADOPTIUM_VERSION=25.0.4.1\n ARG ADOPTIUM_BUILD=1\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-004-002",
+          "version": 7,
+          "intent_ref": "CI-M-004-002",
+          "file": "Dockerfile.kicad",
+          "diff": "--- a/Dockerfile.kicad\n+++ b/Dockerfile.kicad\n@@ -44,8 +44,8 @@\n USER root\n \n-# KiCad MCP source. Pin a commit/tag via --build-arg KICAD_MCP_REF=<sha> for\n-# reproducible builds; defaults to main (the project ships 2.1.0-alpha).\n+# KiCad MCP source. The default is the commit tag v2.8.2 points to, pinned as a\n+# sha because tags can move; override with --build-arg KICAD_MCP_REF=<sha|tag>.\n ARG KICAD_MCP_REPO=https://github.com/mixelpixx/KiCAD-MCP-Server.git\n-ARG KICAD_MCP_REF=main\n+ARG KICAD_MCP_REF=670d2a9c48e1588f2e07edaf656b5e301fc55a50\n \n # KiCad 9 + symbol/footprint libraries (--install-recommends), plus libcairo2 for\n",
+          "doc_diff": "--- a/Dockerfile.kicad\n+++ b/Dockerfile.kicad\n@@ -45,6 +45,7 @@\n \n # KiCad MCP source. The default is the commit tag v2.8.2 points to, pinned as a\n # sha because tags can move; override with --build-arg KICAD_MCP_REF=<sha|tag>.\n+# A floating ref such as main would change the MCP server source between rebuilds.\n ARG KICAD_MCP_REPO=https://github.com/mixelpixx/KiCAD-MCP-Server.git\n ARG KICAD_MCP_REF=670d2a9c48e1588f2e07edaf656b5e301fc55a50\n \n",
+          "comments": ""
+        }
+      ],
+      "documentation": {
+        "module_comment": null,
+        "docstrings": [],
+        "function_blocks": [],
+        "inline_comments": []
+      },
+      "is_documentation_only": false,
+      "delegated_to": null
+    },
+    {
+      "id": "M-005",
+      "version": 1,
+      "number": 5,
+      "name": "Serena v2.1.0 in the base image",
+      "files": [
+        "Dockerfile.base",
+        "resources/scripts/init-workspace.sh"
+      ],
+      "flags": [],
+      "requirements": [
+        "Base image clones Serena v2.1.0; init-workspace.sh provenance comment cites v2.1.0"
+      ],
+      "acceptance_criteria": [
+        "`./build.sh m005 java` exits 0",
+        "`docker run --rm --entrypoint bash claude-env-java:m005 -c 'git -C /home/codeuser/serena describe --tags'` prints v2.1.0",
+        "In claude-env-java:m005, a one-class Java project under /tmp/demo indexes with `serena project index` and no vscode-java bundle directory appears under $SERENA_HOME",
+        "`grep -rn session_id resources/ claude-config/` prints nothing"
+      ],
+      "tests": [
+        "integration: base + java build; smoke: Serena version and JDT-LS upstream-mode indexing"
+      ],
+      "code_intents": [
+        {
+          "id": "CI-M-005-001",
+          "version": 1,
+          "file": "Dockerfile.base",
+          "function": null,
+          "behavior": "ARG SERENA_VERSION=v2.1.0; the explanatory comment block above it is unchanged.",
+          "decision_refs": [
+            "DL-007"
+          ]
+        },
+        {
+          "id": "CI-M-005-002",
+          "version": 1,
+          "file": "resources/scripts/init-workspace.sh",
+          "function": "relocate_serena_index_logs",
+          "behavior": "The comment above relocate_serena_index_logs cites 'serena cli.py `project index` log_file, v2.1.0' (behavior still present at v2.1.0). Function body unchanged.",
+          "decision_refs": [
+            "DL-007"
+          ]
+        }
+      ],
+      "code_changes": [
+        {
+          "id": "CC-M-005-001",
+          "version": 8,
+          "intent_ref": "CI-M-005-001",
+          "file": "Dockerfile.base",
+          "diff": "--- a/Dockerfile.base\n+++ b/Dockerfile.base\n@@ -113,5 +113,5 @@\n # build.sh builds this image with plain docker build, not compose; override it\n # with --build-arg SERENA_VERSION=<tag> for a one-off build. The Serena\n # application is GPL-3.0-or-later (SolidLSP is MIT) and runs unmodified here.\n-ARG SERENA_VERSION=v2.0.0\n+ARG SERENA_VERSION=v2.1.0\n RUN git clone --branch ${SERENA_VERSION} --depth 1 https://github.com/oraios/serena.git\n",
+          "doc_diff": "--- a/Dockerfile.base\n+++ b/Dockerfile.base\n@@ -113,6 +113,7 @@\n # build.sh builds this image with plain docker build, not compose; override it\n # with --build-arg SERENA_VERSION=<tag> for a one-off build. The Serena\n # application is GPL-3.0-or-later (SolidLSP is MIT) and runs unmodified here.\n+# The java variants' upstream JDT-LS mode globs the equinox launcher jar and uses config_linux under jdtls_path.\n ARG SERENA_VERSION=v2.1.0\n RUN git clone --branch ${SERENA_VERSION} --depth 1 https://github.com/oraios/serena.git\n \n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-005-002",
+          "version": 8,
+          "intent_ref": "CI-M-005-002",
+          "file": "resources/scripts/init-workspace.sh",
+          "diff": "--- a/resources/scripts/init-workspace.sh\n+++ b/resources/scripts/init-workspace.sh\n@@ -272,6 +272,6 @@\n # Serena's `project index` hard-codes <root>/.serena/logs/indexing.txt for\n # failed files, ignoring the configured project folder location (serena\n-# cli.py `project index` log_file, v2.0.0). Move those logs under\n+# cli.py `project index` log_file, v2.1.0). Move those logs under\n # .claudeproject/serena so no stray .serena is left in the repo. Becomes\n # redundant once upstream derives log_file from the project folder location.\n relocate_serena_index_logs() {\n",
+          "doc_diff": "--- a/resources/scripts/init-workspace.sh\n+++ b/resources/scripts/init-workspace.sh\n@@ -275,6 +275,7 @@\n # cli.py `project index` log_file, v2.1.0). Move those logs under\n # .claudeproject/serena so no stray .serena is left in the repo. Becomes\n # redundant once upstream derives log_file from the project folder location.\n+# Re-check the log_file hard-coding when SERENA_VERSION changes.\n relocate_serena_index_logs() {\n     if [ ! -f .serena/project.yml ] && [ -d .serena/logs ]; then\n         mkdir -p .claudeproject/serena\n",
+          "comments": ""
+        }
+      ],
+      "documentation": {
+        "module_comment": null,
+        "docstrings": [],
+        "function_blocks": [],
+        "inline_comments": []
+      },
+      "is_documentation_only": false,
+      "delegated_to": null
+    },
+    {
+      "id": "M-006",
+      "version": 1,
+      "number": 6,
+      "name": "c-pico: Pico SDK 2.3.1 toolchain set",
+      "files": [
+        "Dockerfile.c-pico",
+        "resources/tools/c-pico.md"
+      ],
+      "flags": [],
+      "requirements": [
+        "c-pico builds pico-sdk 2.3.1, picotool 2.3.1, openocd sdk-2.3.0 and the riscv-toolchain-16 (riscv32-pico-elf) toolchain"
+      ],
+      "acceptance_criteria": [
+        "`./build.sh m006 c-pico` exits 0 (riscv32-pico-elf-gcc guard and check-tools.sh pass)",
+        "`docker run --rm --entrypoint bash claude-env-c-pico:m006 -c 'picotool version; openocd --version 2>&1 | head -1; riscv32-pico-elf-gcc --version | head -1'` succeed and picotool reports 2.3.1",
+        "In claude-env-c-pico:m006, a minimal project (CMakeLists including $PICO_SDK_PATH/external/pico_sdk_import.cmake, pico_sdk_init, one add_executable linking pico_stdlib, pico_add_extra_outputs) builds a .uf2 with -DPICO_BOARD=pico (ARM) and with -DPICO_PLATFORM=rp2350-riscv"
+      ],
+      "tests": [
+        "integration: image build; smoke: ARM and RISC-V firmware builds in-image"
+      ],
+      "code_intents": [
+        {
+          "id": "CI-M-006-001",
+          "version": 1,
+          "file": "Dockerfile.c-pico",
+          "function": null,
+          "behavior": "ARG defaults: PICO_SDK_TAG=2.3.1, PICOTOOL_TAG=2.3.1, OPENOCD_TAG=sdk-2.3.0, RISCV_TOOLCHAIN_RELEASE=v2.3.1-0, RISCV_TOOLCHAIN_ASSET=riscv-toolchain-16-x86_64-lin.tar.gz. The RISC-V install RUN guard tests -x /opt/riscv-toolchain/bin/riscv32-pico-elf-gcc and its error message names riscv32-pico-elf-gcc; a comment notes the pico-sdk-tools 16.x toolchain uses the riscv32-pico-elf triple, which pico-sdk 2.3.x lists first in PICO_DEFAULT_GCC_TRIPLE. A comment on OPENOCD_TAG notes raspberrypi/openocd tags per SDK minor (no sdk-2.3.1 tag).",
+          "decision_refs": [
+            "DL-010"
+          ]
+        },
+        {
+          "id": "CI-M-006-002",
+          "version": 1,
+          "file": "resources/tools/c-pico.md",
+          "function": null,
+          "behavior": "RISC-V Tools row first cell is `riscv32-pico-elf-gcc` (What: RISC-V toolchain at /opt/riscv-toolchain; Use when unchanged).",
+          "decision_refs": [
+            "DL-010"
+          ]
+        }
+      ],
+      "code_changes": [
+        {
+          "id": "CC-M-006-001",
+          "version": 4,
+          "intent_ref": "CI-M-006-001",
+          "file": "Dockerfile.c-pico",
+          "diff": "--- a/Dockerfile.c-pico\n+++ b/Dockerfile.c-pico\n@@ -3,11 +3,13 @@\n \n USER root\n \n-ARG PICO_SDK_TAG=2.2.0\n-ARG PICOTOOL_TAG=2.2.0\n-ARG OPENOCD_TAG=sdk-2.2.0\n-ARG RISCV_TOOLCHAIN_RELEASE=v2.2.0-3\n-ARG RISCV_TOOLCHAIN_ASSET=riscv-toolchain-15-x86_64-lin.tar.gz\n+ARG PICO_SDK_TAG=2.3.1\n+ARG PICOTOOL_TAG=2.3.1\n+# raspberrypi/openocd tags follow the SDK minor release; there is no sdk-2.3.1 tag.\n+ARG OPENOCD_TAG=sdk-2.3.0\n+ARG RISCV_TOOLCHAIN_RELEASE=v2.3.1-0\n+ARG RISCV_TOOLCHAIN_ASSET=riscv-toolchain-16-x86_64-lin.tar.gz\n+ARG RISCV_TOOLCHAIN_SHA256=fc36f1b37f99de54a358115443638023de34e15fe199e718e50cca4d212e7e9f\n \n RUN apt-get update && \\\n     apt-get install -y --no-install-recommends \\\n@@ -35,13 +37,16 @@\n ENV PICO_SDK_PATH=/opt/pico-sdk\n \n+# The pico-sdk-tools 16.x toolchain uses the riscv32-pico-elf triple, which\n+# pico-sdk 2.3.x lists first in PICO_DEFAULT_GCC_TRIPLE.\n RUN mkdir -p /opt/riscv-toolchain && \\\n     curl -fsSL \\\n         \"https://github.com/raspberrypi/pico-sdk-tools/releases/download/${RISCV_TOOLCHAIN_RELEASE}/${RISCV_TOOLCHAIN_ASSET}\" \\\n         -o /tmp/riscv-toolchain.tar.gz && \\\n+    echo \"${RISCV_TOOLCHAIN_SHA256}  /tmp/riscv-toolchain.tar.gz\" | sha256sum -c - && \\\n     tar -xzf /tmp/riscv-toolchain.tar.gz -C /opt/riscv-toolchain && \\\n     rm /tmp/riscv-toolchain.tar.gz && \\\n-    if [ ! -x /opt/riscv-toolchain/bin/riscv32-unknown-elf-gcc ]; then \\\n-        echo \"ERROR: riscv32-unknown-elf-gcc not found in /opt/riscv-toolchain/bin\" && \\\n+    if [ ! -x /opt/riscv-toolchain/bin/riscv32-pico-elf-gcc ]; then \\\n+        echo \"ERROR: riscv32-pico-elf-gcc not found in /opt/riscv-toolchain/bin\" && \\\n         exit 1; \\\n     fi && \\\n     chmod -R a+rX /opt/riscv-toolchain\n",
+          "doc_diff": "--- a/Dockerfile.c-pico\n+++ b/Dockerfile.c-pico\n@@ -9,6 +9,8 @@\n ARG OPENOCD_TAG=sdk-2.3.0\n ARG RISCV_TOOLCHAIN_RELEASE=v2.3.1-0\n ARG RISCV_TOOLCHAIN_ASSET=riscv-toolchain-16-x86_64-lin.tar.gz\n+# sha256 of the release asset named above; GitHub publishes no sidecar, so\n+# recompute it with `curl -fsSL <asset url> | sha256sum` when either pin changes.\n ARG RISCV_TOOLCHAIN_SHA256=fc36f1b37f99de54a358115443638023de34e15fe199e718e50cca4d212e7e9f\n \n RUN apt-get update && \\\n@@ -52,6 +54,9 @@\n     fi && \\\n     chmod -R a+rX /opt/riscv-toolchain\n \n+# The toolchain ships riscv32-pico-elf-gcc (not riscv32-unknown-elf-gcc).\n+# PICO_RISCV_TOOLCHAIN_PATH names the root only: pico_riscv_gcc.cmake lists\n+# riscv32-pico-elf first, so no triple override is needed.\n # PICO_TOOLCHAIN_PATH is intentionally absent: setting it overrides ARM toolchain detection and breaks ARM builds.\n ENV PICO_RISCV_TOOLCHAIN_PATH=/opt/riscv-toolchain\n ENV PATH=\"/opt/riscv-toolchain/bin:${PATH}\"\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-006-002",
+          "version": 9,
+          "intent_ref": "CI-M-006-002",
+          "file": "resources/tools/c-pico.md",
+          "diff": "--- a/resources/tools/c-pico.md\n+++ b/resources/tools/c-pico.md\n@@ -7,5 +7,5 @@\n | `cmake` | Build system generator | Configuring or building a Pico SDK project |\n | `arm-none-eabi-gcc` | ARM Cortex-M toolchain | Building for the RP2040/RP2350 ARM cores |\n-| `riscv32-unknown-elf-gcc` | RISC-V toolchain at /opt/riscv-toolchain | Building for the RP2350 Hazard3 RISC-V cores |\n+| `riscv32-pico-elf-gcc` | RISC-V toolchain at /opt/riscv-toolchain | Building for the RP2350 Hazard3 RISC-V cores |\n | `picotool` | Pico device inspection/flashing | Flashing or inspecting a Pico board over USB |\n | `openocd` | Raspberry Pi fork; CMSIS-DAP/picoprobe support | Debugging over SWD/JTAG |\n",
+          "doc_diff": "--- a/resources/tools/c-pico.md\n+++ b/resources/tools/c-pico.md\n@@ -25,4 +25,5 @@\n \n - `PICO_TOOLCHAIN_PATH` is intentionally unset; setting it breaks ARM builds.\n - Serial devices appear as /dev/ttyACM* only if connected before launch.\n+- The RISC-V compiler is `riscv32-pico-elf-gcc` (not `riscv32-unknown-elf-gcc`); `PICO_RISCV_TOOLCHAIN_PATH` points at the toolchain root and the Pico SDK finds the compiler by its `riscv32-pico-elf` prefix.\n - Presence on PATH is what the build verifies; it does not guarantee a listed tool succeeds for every invocation.\n",
+          "comments": ""
+        }
+      ],
+      "documentation": {
+        "module_comment": null,
+        "docstrings": [],
+        "function_blocks": [],
+        "inline_comments": []
+      },
+      "is_documentation_only": false,
+      "delegated_to": null
+    },
+    {
+      "id": "M-007",
+      "version": 2,
+      "number": 7,
+      "name": "Documentation and index sync",
+      "files": [
+        "README.md",
+        "CLAUDE.md",
+        "resources/snippets/README.md",
+        "resources/snippets/shared/CLAUDE.md",
+        ".serena/memories/docker-env/integration-points-sdk-additions.md"
+      ],
+      "flags": [],
+      "requirements": [
+        "README, CLAUDE.md indexes, snippets README and the docker-env memory describe the final pins and the install-script argument contracts"
+      ],
+      "acceptance_criteria": [
+        "`grep -nE 'JDK 21|OpenJDK 21|Java 21 LTS' README.md resources/tools/*.md Dockerfile.java*` returns nothing except deliberate snes build-only JDK 21 mentions",
+        "resources/snippets/README.md argument contract names install-jdk.sh [target_dir] and install-jdtls.sh <jdtls_sha256>",
+        "No resources/tools/*-notes.md mirror diverges from its README counterpart (diff of mirrored paragraphs unchanged or edited on both sides)",
+        ".serena/memories/docker-env/integration-points-sdk-additions.md no longer recommends apt openjdk-21-jdk",
+        "`grep -rnE '21\\.0\\.10|1\\.60\\.0|2\\.2\\.4|24\\.18\\.0|25\\.0\\.3|riscv32-unknown-elf|v2\\.0\\.0|2\\.1\\.0-alpha' README.md CLAUDE.md docker-compose.yml Dockerfile.* resources` prints nothing (R-010, DL-014)"
+      ],
+      "tests": [
+        "doc review: grep checks above; no build needed beyond M-001..M-006"
+      ],
+      "code_intents": [
+        {
+          "id": "CI-M-007-001",
+          "version": 1,
+          "file": "README.md",
+          "function": null,
+          "behavior": "Runtime bullet: Temurin JDK 25 in java, java-docker, java-angular, x86, snes, 68k and kicad variants. Variant table rows java, java-docker, java-angular say JDK 25. The x-java-toolchain note (near the 'Java/JDT-LS versions are pinned once' paragraph) states JDT-LS carries a pinned sha256 like Lombok. snes description or troubleshooting text records that the SnesLoader Gradle 8.5 build runs on a build-only JDK 21 that is not in the image. One Maven note: Unsafe WARNING lines on JDK 25 are cosmetic. No notes-file mirror text changes, so the resources/tools notes files stay in sync.",
+          "decision_refs": [
+            "DL-001",
+            "DL-003",
+            "DL-005",
+            "DL-006"
+          ]
+        },
+        {
+          "id": "CI-M-007-002",
+          "version": 1,
+          "file": "CLAUDE.md",
+          "function": null,
+          "behavior": "Index rows: Dockerfile.<variant> row mentions that snes builds SnesLoader on a throwaway JDK 21 via install-jdk.sh's target_dir argument; the docker-compose.yml row's x-java-toolchain description stays 'Java, JDT-LS and Lombok version+sha256 pins' (now literally true) and its kicad clause is unchanged.",
+          "decision_refs": [
+            "DL-003",
+            "DL-004",
+            "DL-005"
+          ]
+        },
+        {
+          "id": "CI-M-007-003",
+          "version": 1,
+          "file": "resources/snippets/README.md",
+          "function": null,
+          "behavior": "Argument contract sentence: `install-jdk.sh <java_lang_version> <adoptium_version> <adoptium_build> [target_dir]` (optional fourth argument, default /opt/java/openjdk, used by snes for its build-only JDK) and `install-jdtls.sh <jdtls_version> <jdtls_timestamp> <jdtls_sha256>`; the exit-2 rule wording covers the optional argument (an empty fourth argument also exits 2).",
+          "decision_refs": [
+            "DL-004",
+            "DL-005"
+          ]
+        },
+        {
+          "id": "CI-M-007-004",
+          "version": 1,
+          "file": "resources/snippets/shared/CLAUDE.md",
+          "function": null,
+          "behavior": "install-jdk.sh row: args lang/version/build plus optional target_dir (snes build-only JDK 21). install-jdtls.sh row: JDT-LS download over https with mandatory sha256, extraction with --no-same-owner; args version/timestamp/digest.",
+          "decision_refs": [
+            "DL-004",
+            "DL-005"
+          ]
+        },
+        {
+          "id": "CI-M-007-005",
+          "version": 1,
+          "file": ".serena/memories/docker-env/integration-points-sdk-additions.md",
+          "function": null,
+          "behavior": "Java examples that name openjdk-21-jdk (apt) reflect the real pattern: Temurin JDK via resources/snippets/shared/install-jdk.sh with pins from the x-java-toolchain anchor (JDK 25) instead of an apt openjdk package. Memory write performed by the technical-writer impl-docs pass, not the developer.",
+          "decision_refs": [
+            "DL-001",
+            "DL-002"
+          ]
+        }
+      ],
+      "code_changes": [
+        {
+          "id": "CC-M-007-001",
+          "version": 2,
+          "intent_ref": null,
+          "file": "README.md",
+          "diff": "",
+          "doc_diff": "--- a/README.md\n+++ b/README.md\n@@ -13,7 +13,7 @@\n ## Core Components\n \n *   **Base:** Ubuntu 26.04\n-*   **Runtime:** Python 3 (managed via `uv`); OpenJDK 21 (Temurin) in java/x86/snes/68k variants\n+*   **Runtime:** Python 3 (managed via `uv`); Temurin JDK 25 in the java, java-docker, java-angular, x86, snes, 68k and kicad variants\n *   **Agent Stack:**\n     *   **Claude Code:** CLI interface for Anthropic's models.\n     *   **Serena:** Autonomous agent acting as an MCP (Model Context Protocol) server.\n@@ -22,15 +22,15 @@\n \n | Variant   | Domain                      | Language Detection Priority          | Extra Toolchain                          |\n | --------- | --------------------------- | ------------------------------------ | ---------------------------------------- |\n-| `java`    | Java development            | Java → Python → Go → Rust → TS       | JDK 21, JDT-LS + Lombok, Maven          |\n+| `java`    | Java development            | Java → Python → Go → Rust → TS       | JDK 25, JDT-LS + Lombok, Maven          |\n | `c`       | C/C++ development           | C/C++ → Python → Go → Rust → TS      | clangd (apt, used by Serena)            |\n | `c-pico`  | Raspberry Pi Pico firmware  | C/C++ → Python → Go → Rust → TS      | Pico SDK, RISC-V toolchain, picotool, OpenOCD, clangd |\n | `x86`     | x86/DOS binary analysis     | Binary (com/exe/asm) — no Serena project | Ghidra 12.1.4, REA MCP server (DOS MZ/COM, PE, ELF), nasm, radare2, capstone |\n | `snes`    | SNES ROM analysis           | Binary (sfc/smc/asm) — no Serena project | Ghidra 12.1.4 + SNES loader, nasm, radare2 |\n | `68k`     | 68000/Neo Geo development   | Python → Go → Rust → TS (no asm LSP) | MAME, VASM, VLINK, Ghidra 12.1.4, REA MCP server (raw m68k images) |\n | `image-dev` | Variant dev and testing     | Python → Go → Rust → TS              | Docker Engine, docker compose, rootless DinD |\n-| `java-docker` | Java development + container workflows | Java → Python → Go → Rust → TS | JDK 21, JDT-LS + Lombok, Maven, Docker Engine, docker compose, rootless DinD |\n-| `java-angular` | Fullstack Java + Angular | Java → Angular → TS → Python (polyglot: all detected are indexed) | JDK 21, JDT-LS + Lombok, Maven, Angular CLI (variant-local Node 24 at /opt/node) |\n+| `java-docker` | Java development + container workflows | Java → Python → Go → Rust → TS | JDK 25, JDT-LS + Lombok, Maven, Docker Engine, docker compose, rootless DinD |\n+| `java-angular` | Fullstack Java + Angular | Java → Angular → TS → Python (polyglot: all detected are indexed) | JDK 25, JDT-LS + Lombok, Maven, Angular CLI (variant-local Node 24 at /opt/node) |\n | `gowin`   | Gowin FPGA development      | Python (no Verilog LSP)              | Gowin EDA, Yosys, nextpnr, Apicula, openFPGALoader, iVerilog, Verilator, GHDL |\n | `kicad`   | KiCad PCB/EDA design        | Python (no KiCad LSP)                | KiCad 9, KiCAD-MCP-Server (headless SWIG backend) |\n | `arduino` | Arduino Nano / AVR firmware | C/C++ → Python → Go → Rust → TS (.ino not detected) | arduino-cli 1.2.2 + arduino:avr 1.8.8 core, gcc-avr, avr-libc, avrdude, simavr, minicom, clangd |\n@@ -66,7 +66,7 @@\n ./build.sh [tag] <variant>\n ```\n \n-> **Note:** Java/JDT-LS versions are pinned once in `docker-compose.yml` (the `x-java-toolchain` anchor) for all three Java-bearing variants (`java`, `java-docker`, `java-angular`). Building these Dockerfiles directly with `docker build` fails the toolchain guard; use `./build.sh` (compose-driven), which supplies the required values.\n+> **Note:** Java/JDT-LS versions are pinned once in `docker-compose.yml` (the `x-java-toolchain` anchor) for the three Java-bearing variants (`java`, `java-docker`, `java-angular`). Building `Dockerfile.java`, `Dockerfile.java-docker` or `Dockerfile.java-angular` directly with `docker build` fails the toolchain guard; use `./build.sh` (compose-driven), which supplies the required values. JDT-LS carries a pinned sha256 in the anchor, like Lombok, because the `.sha256` file on download.eclipse.org sits on the same origin as the tarball. The other JDK-bearing variants (`x86`, `snes`, `68k`, `kicad`) keep their Temurin pins as Dockerfile ARG defaults at the same JDK 25 build: the anchor is scoped to the three variants that also pin JDT-LS and Lombok, and extending it to all seven would remove the ARG defaults that let those four Dockerfiles build with a bare `docker build`. A JDK bump therefore edits the anchor and the ARG defaults in those four Dockerfiles. apt Maven on JDK 25 prints `sun.misc.Unsafe` WARNING lines from its bundled guava; they are cosmetic.\n \n > **Note:** The java-angular variant also pins `NODE_VERSION` and `ANGULAR_CLI_VERSION` in its own service args (outside the shared anchor); a bare `docker build` on `Dockerfile.java-angular` fails those guards too.\n \n@@ -262,6 +262,9 @@\n **snes: 65816 import fails with `Compiler spec \"default\" is not supported`**\n Ghidra 12.1 removed the `type` attribute of `<prototype>` from its compiler-spec schema, and ghidra-65816 v0.1.0 (written for 12.0.3) still carries `type=\"unknown\"` on its `__unknowncall` prototype, so the validator rejects `65816.cspec` at import. `Dockerfile.snes` strips the attribute at build time behind a grep guard that fails the build once an upstream release no longer needs the patch. Seeing this error at runtime means the image was built without that step.\n \n+**snes: build fails in the SnesLoader Gradle step (`Could not determine java version` or `Unsupported class file major version`)**\n+The image JDK is 25, but ghidra-snes-loader v0.1.0 ships a Gradle 8.5 wrapper, which cannot run on JDK 25 (Gradle 9.1+ is required). `Dockerfile.snes` installs a throwaway Temurin 21 into `/tmp/gradle-jdk` through `install-jdk.sh`'s `target_dir` argument, runs `./gradlew buildExtension` with `JAVA_HOME` pointed at it, and deletes it in the same `RUN`. Ghidra itself runs on the JDK 25. The `GRADLE_JDK_*` ARGs can be dropped once a SnesLoader release ships a Gradle 9.1+ wrapper.\n+\n **gowin: ftdi_sio driver conflict (FTDI VID boards only)**\n If your board uses FTDI VID `0x0403`, the host kernel may autobind the `ftdi_sio` driver, which blocks libusb access from inside the container. Unload the driver on the host before running `openFPGALoader`:\n ```bash\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-007-002",
+          "version": 1,
+          "intent_ref": null,
+          "file": "CLAUDE.md",
+          "diff": "",
+          "doc_diff": "--- a/CLAUDE.md\n+++ b/CLAUDE.md\n@@ -7,7 +7,7 @@\n | File / Directory          | Contents (WHAT)                                                                                | Read When (WHEN)                                                              |\n | ------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |\n | `Dockerfile.base`         | Shared base image: Python, Node.js, Claude Code, Serena (pinned tag via SERENA_VERSION), cli-tools, sudoers, codeuser setup, managed Claude Code settings in /etc/claude-code, the check-tools.sh guard and base tool sheet | Modifying shared infrastructure, adding base packages, changing container-wide Claude Code defaults, bumping the Serena version |\n-| `Dockerfile.<variant>`    | 12 variant images: java, c, c-pico, x86, snes, 68k, image-dev, java-docker, java-angular, gowin, kicad, arduino (each FROM claude-env-base; the JDK-bearing variants java, java-docker, java-angular, x86, snes, 68k and kicad install it through `resources/snippets/shared/install-jdk.sh`, and the three java variants also use `install-jdtls.sh` and `install-lombok.sh`; x86, snes and 68k install Ghidra through `install-ghidra.sh`, x86 and 68k install the REA MCP server through `install-rea.sh`, and snes pins and patches the 65816/SnesLoader modules); each stages its variant tool sheet and ends with a concat+check RUN; c, c-pico and arduino bake apt clangd for Serena | Modifying variant toolchains, changing variant-specific packages, bumping Ghidra or REA, the 65816 cspec patch |\n+| `Dockerfile.<variant>`    | 12 variant images: java, c, c-pico, x86, snes, 68k, image-dev, java-docker, java-angular, gowin, kicad, arduino (each FROM claude-env-base; the JDK-bearing variants java, java-docker, java-angular, x86, snes, 68k and kicad install it through `resources/snippets/shared/install-jdk.sh`, and the three java variants also use `install-jdtls.sh` and `install-lombok.sh`; x86, snes and 68k install Ghidra through `install-ghidra.sh`, x86 and 68k install the REA MCP server through `install-rea.sh`, and snes pins and patches the 65816/SnesLoader modules, building SnesLoader on a throwaway JDK 21 that `install-jdk.sh` installs into a `target_dir` and the same RUN deletes); each stages its variant tool sheet and ends with a concat+check RUN; c, c-pico and arduino bake apt clangd for Serena | Modifying variant toolchains, changing variant-specific packages, bumping Ghidra or REA, the 65816 cspec patch |\n | `Dockerfile.java-angular` | Fullstack Java + Angular variant: Java toolchain installed by the shared resources/snippets/shared/install-*.sh scripts with the x-java-toolchain pins (same as Dockerfile.java), variant-local Node 24 at /opt/node (PATH-shadows base apt Node), Angular CLI pinned via the java-angular service args in docker-compose.yml | Modifying the Angular CLI version, the Node version, the Java+Angular toolchain, or java-angular build steps |\n | `Dockerfile.gowin`        | Gowin FPGA variant: OSS toolchain + Gowin EDA for Tang Nano 4K development                     | Modifying Gowin toolchain, EDA URL, USB rules                                 |\n | `Dockerfile.arduino`      | Arduino Nano / AVR variant: apt arduino-cli + AVR toolchain + simavr; arduino:avr core pinned via the compose service arg and installed at build into /opt/arduino15 | Modifying the AVR toolchain, the core pin, or the serial access model |\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-007-003",
+          "version": 1,
+          "intent_ref": null,
+          "file": "resources/snippets/README.md",
+          "diff": "",
+          "doc_diff": "--- a/resources/snippets/README.md\n+++ b/resources/snippets/README.md\n@@ -4,5 +4,5 @@\n \n ## Directory Layout\n \n-- `shared/` holds two groups. Binary helpers (dis16.sh, r216.sh, dump16.sh) are used by both `Dockerfile.snes` and `Dockerfile.x86`. Java toolchain install scripts are used by the JDK-bearing variants: `install-jdk.sh` by java, java-docker, java-angular, x86, snes, 68k and kicad; `install-jdtls.sh` and `install-lombok.sh` by the three java variants. `install-ghidra.sh` is used by x86, snes and 68k and `install-rea.sh` by x86 and 68k; their pins are the `x-ghidra-toolchain` and `x-rea-toolchain` anchors in docker-compose.yml. Sharing rule: a Dockerfile step that two or more variants run identically lives here as a script taking its pins as arguments, so pins stay in docker-compose.yml or the variant Dockerfile ARG defaults while the script owns the URL templates and the procedure exists once. Dockerfiles COPY the scripts into the image at `/usr/local/share/claude-env/install/` and run them with bash. Argument contract: arguments are positional, with a fixed count and order per script: `install-jdk.sh <java_lang_version> <adoptium_version> <adoptium_build>`, `install-jdtls.sh <jdtls_version> <jdtls_timestamp>`, `install-lombok.sh <lombok_version> <lombok_sha256>`, `install-ghidra.sh <ghidra_version> <ghidra_date> <ghidra_sha256>`, `install-rea.sh <rea_version>`. A wrong count or an empty argument prints a usage line to stderr and exits 2, so an unset compose/ARG pin fails the build instead of producing a malformed URL. Dockerfiles invoke `bash <script>` rather than executing the file directly because the executable bit that COPY preserves depends on the checkout and host file mode (it can be lost on some hosts or filesystems), and a chmod layer would add cost for no gain.\n+- `shared/` holds two groups. Binary helpers (dis16.sh, r216.sh, dump16.sh) are used by both `Dockerfile.snes` and `Dockerfile.x86`. Java toolchain install scripts are used by the JDK-bearing variants: `install-jdk.sh` by java, java-docker, java-angular, x86, snes, 68k and kicad; `install-jdtls.sh` and `install-lombok.sh` by the three java variants. `install-ghidra.sh` is used by x86, snes and 68k and `install-rea.sh` by x86 and 68k; their pins are the `x-ghidra-toolchain` and `x-rea-toolchain` anchors in docker-compose.yml. Sharing rule: a Dockerfile step that two or more variants run identically lives here as a script taking its pins as arguments, so pins stay in docker-compose.yml or the variant Dockerfile ARG defaults while the script owns the URL templates and the procedure exists once. Dockerfiles COPY the scripts into the image at `/usr/local/share/claude-env/install/` and run them with bash. Argument contract: arguments are positional, with a fixed count and order per script: `install-jdk.sh <java_lang_version> <adoptium_version> <adoptium_build> [target_dir]` (optional fourth argument, default `/opt/java/openjdk`; `Dockerfile.snes` passes `/tmp/gradle-jdk` for its build-only JDK 21), `install-jdtls.sh <jdtls_version> <jdtls_timestamp> <jdtls_sha256>`, `install-lombok.sh <lombok_version> <lombok_sha256>`, `install-ghidra.sh <ghidra_version> <ghidra_date> <ghidra_sha256>`, `install-rea.sh <rea_version>`. A wrong count or an empty argument (including an empty `target_dir`) prints a usage line to stderr and exits 2, so an unset compose/ARG pin fails the build instead of producing a malformed URL. Dockerfiles invoke `bash <script>` rather than executing the file directly because the executable bit that COPY preserves depends on the checkout and host file mode (it can be lost on some hosts or filesystems), and a chmod layer would add cost for no gain.\n - `snes/` resources are specific to the SNES analysis variant only.\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-007-004",
+          "version": 1,
+          "intent_ref": null,
+          "file": "resources/snippets/shared/CLAUDE.md",
+          "diff": "",
+          "doc_diff": "--- a/resources/snippets/shared/CLAUDE.md\n+++ b/resources/snippets/shared/CLAUDE.md\n@@ -6,10 +6,10 @@\n \n | File                | Contents (WHAT)                                                                                                                                                                       | Read When (WHEN)                                              |\n | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |\n-| `install-jdk.sh`    | Temurin JDK download, sidecar checksum verification, extraction to /opt/java/openjdk and CDS dump; args lang/version/build; used by java, java-docker, java-angular, x86, snes, 68k, kicad | Bumping the JDK, changing the Adoptium URL shape              |\n+| `install-jdk.sh`    | Temurin JDK download, sidecar checksum verification, extraction to /opt/java/openjdk (or the optional target_dir, used by snes for a build-only JDK 21) and CDS dump; args lang/version/build[/target_dir]; used by java, java-docker, java-angular, x86, snes, 68k, kicad | Bumping the JDK, changing the Adoptium URL shape              |\n | `install-ghidra.sh` | Ghidra release zip download with mandatory sha256, extraction to /opt/ghidra, analyzeHeadless symlink, codeuser ownership; args version/date/digest (x-ghidra-toolchain in docker-compose.yml); used by x86, snes, 68k | Bumping Ghidra, changing the release URL shape |\n | `install-rea.sh`    | REA (npm rea-agents) global install into /opt/rea with the optional frida module removed, /usr/local/bin/rea symlink, version and bundled-skill checks; arg version (x-rea-toolchain); used by x86, 68k | Bumping REA, a build failing at the rea version or skill check |\n-| `install-jdtls.sh`  | JDT-LS download and extraction with --no-same-owner; args version/timestamp; used by java, java-docker, java-angular                                                                  | Bumping JDT-LS, rootless-DinD build failures at the jdtls tar |\n+| `install-jdtls.sh`  | JDT-LS download over https with mandatory sha256 and extraction with --no-same-owner; args version/timestamp/digest; used by java, java-docker, java-angular                                                                  | Bumping JDT-LS, rootless-DinD build failures at the jdtls tar |\n | `install-lombok.sh` | Lombok jar download with mandatory sha256; args version/digest; used by java, java-docker, java-angular                                                                               | Bumping Lombok                                                |\n | `dis16.sh`          | 16-bit x86 real-mode disassembly via ndisasm                                                                                                                                          | Modifying disassembly workflow, changing ndisasm flags        |\n | `dump16.sh`         | 16-bit x86 objdump wrapper (i8086, Intel syntax)                                                                                                                                      | Modifying hex dump or objdump output format                   |\n",
+          "comments": ""
+        },
+        {
+          "id": "CC-M-007-005",
+          "version": 3,
+          "intent_ref": null,
+          "file": ".serena/memories/docker-env/integration-points-sdk-additions.md",
+          "diff": "",
+          "doc_diff": "--- a/.serena/memories/docker-env/integration-points-sdk-additions.md\n+++ b/.serena/memories/docker-env/integration-points-sdk-additions.md\n@@ -43,8 +43,9 @@\n # For Go (if not using system version manager)\n golang-go \\\n \n-# For Java\n-openjdk-21-jdk \\\n+# For Java: do not use an apt openjdk package. The java-family variants install a\n+# Temurin JDK (25) with resources/snippets/shared/install-jdk.sh, pinned in the\n+# x-java-toolchain anchor of docker-compose.yml.\n ```\n \n #### Development Libraries\n@@ -217,8 +218,11 @@\n # LSP-specific settings (if adding new language servers)\n ls_specific_settings:\n   java:\n-    # Example: Java-specific LSP options\n-    javaHome: /usr/lib/jvm/java-21-openjdk-amd64\n+    # Repo keys (resources/config/serena_config.java.yml): jdtls_path, lombok_path, jdtls_xmx.\n+    # java_home is normally omitted because the image sets JAVA_HOME=/opt/java/openjdk.\n+    jdtls_path: /opt/jdtls\n+    lombok_path: /opt/lombok/lombok.jar\n+    jdtls_xmx: \"2G\"\n \n # Exclude certain tools (if some are problematic)\n excluded_tools:\n@@ -315,8 +319,28 @@\n \n ### Scenario 3: Add Java Support\n ```dockerfile\n-# 1. Add to Dockerfile apt-get block\n-RUN apt-get install -y openjdk-21-jdk maven\n+# 1. Declare the pins, copy the scripts, install Temurin, JDT-LS and Lombok, set the ENV the scripts leave to the caller\n+#    (pins come from the x-java-toolchain anchor in docker-compose.yml via build args;\n+#    JDT-LS and Lombok are the /opt/jdtls and /opt/lombok that the Serena keys above point at)\n+ARG JAVA_LANG_VERSION\n+ARG ADOPTIUM_VERSION\n+ARG ADOPTIUM_BUILD\n+ARG JDTLS_VERSION\n+ARG JDTLS_TIMESTAMP\n+ARG JDTLS_SHA256\n+ARG LOMBOK_VERSION\n+ARG LOMBOK_SHA256\n+COPY resources/snippets/shared/install-jdk.sh resources/snippets/shared/install-jdtls.sh resources/snippets/shared/install-lombok.sh /usr/local/share/claude-env/install/\n+RUN bash /usr/local/share/claude-env/install/install-jdk.sh \"${JAVA_LANG_VERSION}\" \"${ADOPTIUM_VERSION}\" \"${ADOPTIUM_BUILD}\"\n+RUN bash /usr/local/share/claude-env/install/install-jdtls.sh \"${JDTLS_VERSION}\" \"${JDTLS_TIMESTAMP}\" \"${JDTLS_SHA256}\"\n+RUN bash /usr/local/share/claude-env/install/install-lombok.sh \"${LOMBOK_VERSION}\" \"${LOMBOK_SHA256}\"\n+RUN chown -R codeuser:codeuser /opt/jdtls /opt/lombok\n+ENV JAVA_HOME=/opt/java/openjdk\n+ENV PATH=\"${JAVA_HOME}/bin:${PATH}\"\n+# Maven from apt; the base image removes /var/lib/apt/lists, so update first\n+RUN apt-get update && \\\n+    apt-get install -y --no-install-recommends maven && \\\n+    rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*\n \n # 2. Add to init-workspace.sh LANG_EXTENSIONS\n LANG_EXTENSIONS=(\n",
+          "comments": ""
+        }
+      ],
+      "documentation": {
+        "module_comment": null,
+        "docstrings": [],
+        "function_blocks": [],
+        "inline_comments": []
+      },
+      "is_documentation_only": true,
+      "delegated_to": "technical-writer"
+    }
+  ],
+  "waves": [
+    {
+      "id": "W-001",
+      "milestones": [
+        "M-001"
+      ]
+    },
+    {
+      "id": "W-002",
+      "milestones": [
+        "M-002",
+        "M-003",
+        "M-004",
+        "M-006"
+      ]
+    },
+    {
+      "id": "W-003",
+      "milestones": [
+        "M-005"
+      ]
+    },
+    {
+      "id": "W-004",
+      "milestones": [
+        "M-007"
+      ]
+    }
+  ],
+  "diagram_graphs": [],
+  "readme_entries": []
+}

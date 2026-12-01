@@ -45,6 +45,7 @@ ARG GHIDRA_VERSION
 ARG GHIDRA_DATE
 ARG GHIDRA_SHA256
 ARG REA_VERSION
+ARG REA_NODE_VERSION
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
@@ -80,6 +81,7 @@ RUN set -eux; \
 COPY resources/snippets/shared/install-jdk.sh /usr/local/share/claude-env/install/install-jdk.sh
 COPY resources/snippets/shared/install-ghidra.sh /usr/local/share/claude-env/install/install-ghidra.sh
 COPY resources/snippets/shared/install-rea.sh /usr/local/share/claude-env/install/install-rea.sh
+COPY resources/snippets/shared/install-node.sh /usr/local/share/claude-env/install/install-node.sh
 
 RUN bash /usr/local/share/claude-env/install/install-jdk.sh "${JAVA_LANG_VERSION}" "${ADOPTIUM_VERSION}" "${ADOPTIUM_BUILD}"
 
@@ -88,6 +90,12 @@ ENV PATH="${JAVA_HOME}/bin:${PATH}"
 
 RUN bash /usr/local/share/claude-env/install/install-ghidra.sh "${GHIDRA_VERSION}" "${GHIDRA_DATE}" "${GHIDRA_SHA256}"
 
+# REA's launcher rejects the base image's apt Node, so REA installs and runs
+# on the Node at /opt/node, which PATH puts ahead of /usr/bin/node.
+RUN bash /usr/local/share/claude-env/install/install-node.sh "${REA_NODE_VERSION}"
+ENV PATH="/opt/node/bin:${PATH}"
+
+# REA: MCP server + CLI over the Ghidra above (raw m68k images).
 RUN bash /usr/local/share/claude-env/install/install-rea.sh "${REA_VERSION}"
 
 COPY resources/config/serena_config.auto.yml /usr/local/share/claude-env/serena_config.yml

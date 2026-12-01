@@ -1,4 +1,4 @@
-Let# CLAUDE.md
+# CLAUDE.md
 
 Per-variant tool sheets concatenated at build time into the image and
 imported into every Claude Code session as ~/.claude/claude-env.md.
@@ -25,7 +25,7 @@ imported into every Claude Code session as ~/.claude/claude-env.md.
 | `java-docker-notes.md` | Quarkus/Testcontainers/memory detail (read on demand) | Debugging java-docker container-died errors, dev mode connectivity |
 | `java-angular-notes.md` | Dev server/proxy/test-runner detail (read on demand) | Setting up the Angular dev server, proxying /api, scaffolding a major |
 | `snes-notes.md` | snes-analyze pipeline and Ghidra script detail (read on demand) | Analyzing a ROM, re-seeding vectors, exporting disassembly |
-| `rea-notes.md` | REA admission rules (COM, raw m68k), first-query deadline, doctor commands, re-registration and skill placement (read on demand; staged by x86, 68k and android) | Opening a headerless or COM target with REA, a REA timeout, `rea` missing from /mcp |
+| `rea-notes.md` | REA admission rules (COM, raw m68k), first-query deadline, doctor commands, the /opt/node Node and `rea` wrapper, re-registration and skill placement (read on demand; staged by x86, 68k and android) | Opening a headerless or COM target with REA, a REA timeout, a REA Node version message, `rea` missing from /mcp |
 | `gowin-notes.md` | OSS vs Gowin EDA flow, USB/JTAG detail (read on demand) | Choosing a synthesis flow, flashing, debugging USB access |
 | `kicad-notes.md` | Autoroute pipeline, MCP backend detail (read on demand) | Autorouting, scripting pcbnew, fixing a missing pcbnew module |
 | `arduino-notes.md` | FQBN/bootloader, serial, compile-database and simavr recipes (read on demand) | Uploading to a Nano, a sync error, an .ino sketch Serena does not index, running firmware without a board |

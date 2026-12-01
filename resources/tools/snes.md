@@ -9,7 +9,7 @@ x86 rows without `rea`, plus `java` and the SNES wrapper.
 | `nasm` `ndisasm` | Netwide Assembler and disassembler | Assembling or disassembling code |
 | `r2` | radare2 | Interactive binary analysis, scripting |
 | `upx` | UPX packer/unpacker | Unpacking a compressed executable |
-| `analyzeHeadless` | Ghidra 12.1 headless (/opt/ghidra), SNES loader | Batch import/auto-analysis of a binary |
+| `analyzeHeadless` | Ghidra 12.2 headless (/opt/ghidra), SNES loader | Batch import/auto-analysis of a binary |
 | `dis16` `r216` `dump16` | 16-bit helpers wrapping ndisasm/r2/objdump | Disassembling or hex-dumping 16-bit code |
 | `java` | JDK, required by Ghidra | Debugging a Ghidra headless launch failure |
 | `snes-analyze` | One-shot Ghidra import+analysis of a .sfc/.smc ROM | Analyzing a SNES ROM |

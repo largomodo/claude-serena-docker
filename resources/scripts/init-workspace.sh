@@ -340,7 +340,7 @@ register_serena_mcp() {
 # value is read from the image ENV so the paths are single-sourced in the
 # Dockerfile. The variables are passed explicitly because the MCP entry must
 # not depend on the shell that spawns it. The compact input-schema profile
-# shrinks REA's ~200-tool catalog
+# shrinks REA's ~270-tool catalog
 # advertisement (REA's own guidance for Claude Code).
 #
 # The bundled skill: REA expects it under ~/.claude/skills, which here is

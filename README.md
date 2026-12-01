@@ -25,16 +25,16 @@ This project orchestrates an ephemeral runtime that provisions tool configuratio
 | `java`    | Java development            | Java → Python → Go → Rust → TS       | JDK 25, JDT-LS + Lombok, Maven          |
 | `c`       | C/C++ development           | C/C++ → Python → Go → Rust → TS      | clangd (apt, used by Serena)            |
 | `c-pico`  | Raspberry Pi Pico firmware  | C/C++ → Python → Go → Rust → TS      | Pico SDK, RISC-V toolchain, picotool, OpenOCD, clangd |
-| `x86`     | x86/DOS binary analysis     | Binary (com/exe/asm) — no Serena project | Ghidra 12.1.4, REA MCP server (DOS MZ/COM, PE, ELF), nasm, radare2, capstone |
-| `snes`    | SNES ROM analysis           | Binary (sfc/smc/asm) — no Serena project | Ghidra 12.1.4 + SNES loader, nasm, radare2 |
-| `68k`     | 68000/Neo Geo development   | Python → Go → Rust → TS (no asm LSP) | MAME, VASM, VLINK, Ghidra 12.1.4, REA MCP server (raw m68k images) |
+| `x86`     | x86/DOS binary analysis     | Binary (com/exe/asm) — no Serena project | Ghidra 12.2, REA MCP server (DOS MZ/COM, PE, ELF), nasm, radare2, capstone |
+| `snes`    | SNES ROM analysis           | Binary (sfc/smc/asm) — no Serena project | Ghidra 12.2 + SNES loader, nasm, radare2 |
+| `68k`     | 68000/Neo Geo development   | Python → Go → Rust → TS (no asm LSP) | MAME, VASM, VLINK, Ghidra 12.2, REA MCP server (raw m68k images) |
 | `image-dev` | Variant dev and testing     | Python → Go → Rust → TS              | Docker Engine, docker compose, rootless DinD |
 | `java-docker` | Java development + container workflows | Java → Python → Go → Rust → TS | JDK 25, JDT-LS + Lombok, Maven, Docker Engine, docker compose, rootless DinD |
 | `java-angular` | Fullstack Java + Angular | Java → Angular → TS → Python (polyglot: all detected are indexed) | JDK 25, JDT-LS + Lombok, Maven, Angular CLI (variant-local Node 24 at /opt/node) |
 | `gowin`   | Gowin FPGA development      | Python (no Verilog LSP)              | Gowin EDA, Yosys, nextpnr, Apicula, openFPGALoader, iVerilog, Verilator, GHDL |
 | `kicad`   | KiCad PCB/EDA design        | Python (no KiCad LSP)                | KiCad 9, KiCAD-MCP-Server (headless SWIG backend) |
 | `arduino` | Arduino Nano / AVR firmware | C/C++ → Python → Go → Rust → TS (.ino not detected) | arduino-cli 1.2.2 + arduino:avr 1.8.8 core, gcc-avr, avr-libc, avrdude, simavr, minicom, clangd |
-| `android` | Android app reverse engineering | Binary (apk/aab/dex/so) — no Serena project | Ghidra 12.1.4, REA MCP server (JADX, Apktool, adb, Frida, mitmdump providers), JADX, Apktool, SDK build-tools, Frida, mitmproxy, blutter, hermes-dec, Cpp2IL, Il2CppDumper |
+| `android` | Android app reverse engineering | Binary (apk/aab/dex/so) — no Serena project | Ghidra 12.2, REA MCP server (JADX, Apktool, adb, Frida, mitmdump providers), JADX, Apktool, SDK build-tools, Frida, mitmproxy, blutter, hermes-dec, Cpp2IL, Il2CppDumper |
 
 Default FQBN targets Optiboot-bootloader boards (most genuine Nanos); ATmegaBOOT
 clones need the `cpu=atmega328old` variant -- see Troubleshooting's "arduino:
@@ -75,7 +75,7 @@ Build the image using the host's UID/GID context:
 
 > **Note:** Version pins and digests live in `docker-compose.yml` (or a variant Dockerfile ARG default). The shared install scripts in `resources/snippets/shared/` receive them as positional arguments and own the URL templates, so a bump edits one pin and the procedure exists once. Every remote artifact a variant Dockerfile installs is sha256-verified unconditionally; an empty digest fails the build at a guard `RUN` before any download.
 
-> **Note:** The kicad variant pins `FREEROUTING_VERSION` and `FREEROUTING_SHA256` in its own service args; a bare `docker build` on `Dockerfile.kicad` fails that guard too. Likewise the Ghidra pins (`x-ghidra-toolchain`: version, date, sha256) for x86, snes, 68k and android, the REA pin (`x-rea-toolchain`: `REA_VERSION`) for x86, 68k and android, and the SNES module tags (`SNES_LOADER_REF`, `GHIDRA_65816_REF`) in the snes service args: the install scripts exit 2 on an empty argument, so a bare `docker build` on those Dockerfiles fails before any download.
+> **Note:** The kicad variant pins `FREEROUTING_VERSION` and `FREEROUTING_SHA256` in its own service args; a bare `docker build` on `Dockerfile.kicad` fails that guard too. Likewise the Ghidra pins (`x-ghidra-toolchain`: version, date, sha256) for x86, snes, 68k and android, the REA pins (`x-rea-toolchain`: `REA_VERSION` and `REA_NODE_VERSION`, the Node REA runs on) for x86, 68k and android, and the SNES module tags (`SNES_LOADER_REF`, `GHIDRA_65816_REF`) in the snes service args: the install scripts exit 2 on an empty argument, so a bare `docker build` on those Dockerfiles fails before any download.
 
 > **Note:** The android variant keeps its Temurin pins as Dockerfile ARG defaults like x86 (the five ARG-default Dockerfiles are x86, snes, 68k, kicad and android; eight variants bake a JDK). Its Android pins (JADX, Apktool, SDK zips, Frida, mitmproxy, blutter, Cpp2IL, Il2CppDumper, each with a sha256 where downloaded) live in the android service args of docker-compose.yml, and a bare `docker build` on `Dockerfile.android` fails its guard. **Licensing:** the SDK zips come from dl.google.com under the Android SDK License, so `claude-env-android` images are for local use and are never pushed to a public registry. REA's Frida module is fetched by npm as a prebuilt native binding from GitHub without sha verification (pre-existing in x86/68k before its deletion, kept in android).
 
@@ -115,7 +115,7 @@ The Serena web dashboard is available at `http://localhost:24282/dashboard/`. It
 > - Real-browser e2e is a per-project Chrome apt-repo escape hatch, not baked into the image.
 > - Serena creates the project with `languages: [java, angular]`, and the Angular LS silently degrades until `npm ci` has run — the init script only warns, it never runs `npm ci` itself.
 > - Fixed host ports `4200`/`8080`/`5005` collide across concurrent instances (same tradeoff as java-docker).
-> - The global Angular CLI major and a full Node version are pinned in the java-angular service args in `docker-compose.yml`; this variant's Node (at `/opt/node`) shadows the base image's apt Node via PATH while all other variants keep apt Node. Check https://angular.dev/reference/versions before bumping either pin, and keep `NODE_VERSION` inside the pinned Angular major's supported range.
+> - The global Angular CLI major and a full Node version are pinned in the java-angular service args in `docker-compose.yml`; this variant's Node (at `/opt/node`) shadows the base image's apt Node via PATH (x86, 68k and android carry their own `/opt/node` for REA, pinned separately by `REA_NODE_VERSION`; the remaining variants keep apt Node). Check https://angular.dev/reference/versions before bumping either pin, and keep `NODE_VERSION` inside the pinned Angular major's supported range.
 > - Run `which node` / `which ng` inside the container to confirm resolution against `/opt/node` — `/usr/bin/node` (apt Node) remains installed but unreferenced.
 > - `/opt/node` is root-owned. For a runtime global npm install, use the absolute path `sudo /opt/node/bin/npm install -g <pkg>` — a bare `sudo npm install -g` silently resolves the apt npm at `/usr/bin/npm` instead, because the codeuser sudoers entry has no `secure_path` override and sudo falls back to Ubuntu's default, which excludes `/opt/node/bin`.
 > - Mirrored in resources/tools/java-angular-notes.md (edit both)
@@ -275,7 +275,7 @@ claude mcp add rea -e GHIDRA_INSTALL_DIR=/opt/ghidra -e REA_MCP_INPUT_SCHEMA_PRO
 # android adds the provider paths:
 claude mcp add rea -e GHIDRA_INSTALL_DIR=/opt/ghidra -e REA_JADX_MCP_JAR=/opt/jadx-mcp/jadx-headless-mcp.jar -e REA_APKTOOL_COMMAND=/usr/local/bin/apktool -e REA_ADB_PATH=/opt/android-sdk/platform-tools/adb -e REA_MITMDUMP_COMMAND=/opt/mitmproxy/.venv/bin/mitmdump -e REA_MCP_INPUT_SCHEMA_PROFILE=compact -- rea mcp
 ```
-`rea doctor --provider ghidra --json` validates the Ghidra 12.1.x + JDK pairing REA admits; `rea mcp doctor --json` starts the stdio server and checks its ~200-tool catalog. The compact input-schema profile is REA's own recommendation for Claude Code. `rea update` is unsupported inside the image (root-owned prefix); bump `REA_VERSION` in docker-compose.yml instead.
+`rea doctor --provider ghidra --json` validates the Ghidra (12.2 or a later 12.x) + JDK pairing REA admits; `rea mcp doctor --json` starts the stdio server and checks its ~270-tool catalog. The compact input-schema profile is REA's own recommendation for Claude Code. `rea update` is unsupported inside the image (root-owned prefix); bump `REA_VERSION` in docker-compose.yml instead. REA runs on the Node at `/opt/node` (`REA_NODE_VERSION`), which PATH puts ahead of the apt `/usr/bin/node`; REA exits at startup on the apt Node, so `/usr/local/bin/rea` is a wrapper that prepends `/opt/node/bin` and works from any PATH (sudo, an MCP entry). A Node version message from REA means it was started some other way, e.g. through `/opt/rea/bin/rea` directly. `sudo npm` resolves the apt npm; use `sudo /opt/node/bin/npm`.
 Mirrored in resources/tools/rea-notes.md (edit both)
 
 **x86 / 68k / android: REA's first Ghidra query times out or a target is refused**
@@ -283,10 +283,10 @@ Mirrored in resources/tools/rea-notes.md (edit both)
 Mirrored in resources/tools/rea-notes.md (edit both)
 
 **snes: 65816 import fails with `Compiler spec "default" is not supported`**
-Ghidra 12.1 removed the `type` attribute of `<prototype>` from its compiler-spec schema, and ghidra-65816 v0.1.0 (written for 12.0.3) still carries `type="unknown"` on its `__unknowncall` prototype, so the validator rejects `65816.cspec` at import. `Dockerfile.snes` strips the attribute at build time behind a grep guard that fails the build once an upstream release no longer needs the patch. Seeing this error at runtime means the image was built without that step.
+Ghidra 12.1 and later have no `type` attribute on `<prototype>` in the compiler-spec schema, and ghidra-65816 v0.1.0 (written for 12.0.3) still carries `type="unknown"` on its `__unknowncall` prototype, so the validator rejects `65816.cspec` at import. `Dockerfile.snes` strips the attribute at build time behind a grep guard that fails the build once an upstream release no longer needs the patch. Seeing this error at runtime means the image was built without that step.
 
-**snes: build fails in the SnesLoader Gradle step (`Could not determine java version` or `Unsupported class file major version`)**
-The image JDK is 25, but ghidra-snes-loader v0.1.0 ships a Gradle 8.5 wrapper, which cannot run on JDK 25 (Gradle 9.1+ is required). `Dockerfile.snes` installs a throwaway Temurin 21 into `/tmp/gradle-jdk` through `install-jdk.sh`'s `target_dir` argument, runs `./gradlew buildExtension` with `JAVA_HOME` pointed at it, and deletes it in the same `RUN`. Ghidra itself runs on the JDK 25. The `GRADLE_JDK_*` ARGs can be dropped once a SnesLoader release ships a Gradle 9.1+ wrapper.
+**snes: build fails in the SnesLoader Gradle step (`Requires at least Gradle 9.1`, `method does not override or implement a method from a supertype`, or one of the `ERROR: ... drop ...` guard messages)**
+ghidra-snes-loader v0.1.0 targets Ghidra 12.0.3, and `Dockerfile.snes` patches it for the pinned Ghidra inside the build `RUN`. Ghidra 12.2's `support/buildExtension.gradle` refuses a Gradle below 9.1 while the release ships a Gradle 8.5 wrapper, so the wrapper's `distributionUrl` is repointed at `SNES_GRADLE_VERSION` with `SNES_GRADLE_SHA256` as its `distributionSha256Sum`; Gradle 9.1 runs on the image's JDK 25, so no separate build JDK exists. Ghidra 12.2 also changed `Loader.supportsLoadIntoProgram()` to take a `Program`, so one `sed` adds the parameter to the loader's override. Each patch sits behind a grep guard that fails the build with a "drop this patch" message once a SnesLoader release no longer matches it; a compile error in this step after a Ghidra bump means the Loader API moved again. The `SNES_GRADLE_*` ARGs and both patches can be dropped once a SnesLoader release ships a Gradle 9.1+ wrapper and the 12.2 Loader signature.
 
 **gowin: ftdi_sio driver conflict (FTDI VID boards only)**
 If your board uses FTDI VID `0x0403`, the host kernel may autobind the `ftdi_sio` driver, which blocks libusb access from inside the container. Unload the driver on the host before running `openFPGALoader`:
@@ -379,9 +379,9 @@ For contributors and maintainers — details on how the container works internal
 - `/opt/jdtls/` — Eclipse JDT Language Server installation (java, java-docker and java-angular variants)
 - `/opt/lombok/lombok.jar` — Lombok agent that JDT-LS loads (java, java-docker and java-angular variants)
 - `/opt/java/openjdk/` - JDK installation (`$JAVA_HOME`; java, java-docker, java-angular, x86, snes, 68k, kicad and android variants), installed by `resources/snippets/shared/install-jdk.sh`
-- `/opt/node/` — variant-local Node 24 LTS, root-owned, PATH-shadows the base image's apt Node (java-angular variant only)
+- `/opt/node/` — variant-local Node 24 LTS, root-owned, PATH-shadows the base image's apt Node (java-angular for the Angular CLI; x86, 68k and android for REA; all four installed by `resources/snippets/shared/install-node.sh`)
 - `/opt/ghidra/` — Ghidra installation (`$GHIDRA_INSTALL_DIR` in x86, 68k and android; x86, snes, 68k and android variants), installed by `resources/snippets/shared/install-ghidra.sh` from the `x-ghidra-toolchain` pins in docker-compose.yml
-- `/opt/rea/` — REA (npm `rea-agents`, pinned by `x-rea-toolchain`) MCP server and CLI, root-owned so `rea update` cannot drift from the pin; `/usr/local/bin/rea` links into it (x86, 68k, android variants)
+- `/opt/rea/` — REA (npm `rea-agents`, pinned by `x-rea-toolchain`) MCP server and CLI, root-owned so `rea update` cannot drift from the pin; `/usr/local/bin/rea` is a wrapper that runs it on `/opt/node` (x86, 68k, android variants)
 - `/opt/android-sdk/` — Android platform-tools and build-tools (`$ANDROID_HOME`; android variant); not on PATH, selected tools are symlinked into `/usr/local/bin`
 - `/opt/frida-server/` — frida-server binaries for adb push (android variant)
 - `/opt/jadx/`, `/opt/jadx-mcp/`, `/opt/apktool/` — JADX CLI, REA's JADX MCP JAR and Apktool (android variant)

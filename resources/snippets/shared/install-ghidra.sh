@@ -10,11 +10,11 @@
 # Result: /opt/ghidra owned by codeuser, analyzeHeadless on PATH. A RUN
 # process cannot change image ENV, so the caller sets GHIDRA_INSTALL_DIR
 # itself (REA's Ghidra provider reads it; nothing else needs it).
-# The pin stays on the 12.1.x line REA admits; a bump outside it needs a
-# matching REA release.
+# REA admits Ghidra 12.2 and later 12.x minors (its bridge does not compile
+# on 12.1.x); a bump to another major needs a matching REA release.
 #
 # Usage: install-ghidra.sh <ghidra_version> <ghidra_date> <ghidra_sha256>
-#   e.g. install-ghidra.sh 12.1.4 20260921 ddac49f9...
+#   e.g. install-ghidra.sh 12.2 20261016 2c2cd776...
 set -eux
 
 if [ $# -ne 3 ] || [ -z "$1" ] || [ -z "$2" ] || [ -z "$3" ]; then

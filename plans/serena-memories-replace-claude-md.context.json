@@ -1,0 +1,86 @@
+{
+  "task_spec": [
+    "Replace the per-directory CLAUDE.md navigation-index convention in claude-config with Serena 2.0 project memories (mem:core graph), and rewire the skills, agents, scripts and tests that create, audit, or consume those indexes",
+    "scope: /workspace/claude-config (the workspace checkout; never the live ~/.claude copy) -- agents/*.md, conventions/documentation.md, conventions/code-navigation.md, skills/doc-sync/, skills/scripts/skills/planner/technical_writer/, skills/scripts/skills/planner/quality_reviewer/{plan,impl}_docs_qr_*.py, skills/scripts/skills/lib/workflow/prompts/serena.py, skills/scripts/tests/test_serena_policy.py, skills/codebase-analysis + skills/scripts/skills/codebase_analysis/analyze.py, README.md, and deletion of the subdirectory CLAUDE.md files inside claude-config itself",
+    "out-of-scope: removing nested CLAUDE.md files from the claude-env repo (/workspace/resources/**) -- consumer-side cleanup, separate follow-up after the convention lands",
+    "out-of-scope: migrating the planner developer flow from unified diffs to symbol-addressed Serena edits (separate plan; identified as a later simplification)",
+    "out-of-scope: refactor/incoherence skill changes (grep -> find_referencing_symbols) -- separate plan",
+    "out-of-scope: committing .serena/memories to git in either repo -- decision deferred; memories stay machine-local for now",
+    "out-of-scope: the root CLAUDE.md of each repo (stays: loaded at launch, carries build/test commands and the @claude-env.md import) and README.md as the committed home for invisible knowledge (stays)"
+  ],
+  "constraints": [
+    "MUST: edit /workspace/claude-config, never /home/codeuser/.claude (memory claude-config-edits-go-to-workspace-checkout; live copy is overwritten by git pull --rebase at container launch)",
+    "MUST: sub-agents never call s.mem.write_memory/edit_memory/rename_memory/delete_memory/onboarding (conventions/code-navigation.md Role Rules; parallel sub-agents writing shared memory race). Any memory write path introduced must be single-writer: the main session/orchestrator, or a role whose phase provably never runs in parallel",
+    "MUST: skills/scripts/tests/test_serena_policy.py must stay green -- it checks the s.<facade>.<method> names in conventions/code-navigation.md bidirectionally against prompts/serena.py tuples, that only mcp__serena__serena_repl and mcp__serena__initial_instructions are named anywhere under the repo root, that FORBIDDEN_PHRASES are absent from skill scripts, and preamble injection shape",
+    "MUST: cd skills/scripts && pytest tests/ -v passes (CI job .github/workflows/skills-test.yml; only pytest + hypothesis available, no YAML parser, no Serena import)",
+    "MUST: Serena fallback preserved -- claude-config is global config and most plain hosts have no Serena; root CLAUDE.md + README.md remain the knowledge source when mcp__serena__serena_repl is unavailable after one ToolSearch (code-navigation.md Fallback section)",
+    "MUST: conventions/documentation.md stays the single authoritative doc-format spec; skills/README.md forbids prompt-fragment builder functions in the shared lib (constants only)",
+    "MUST-NOT: add claude-env.md to the .gitignore allowlist or touch the @claude-env.md import line in root CLAUDE.md (README.md Container Environments invariants)",
+    "SHOULD: keep .gitignore allowlist semantics in mind -- claude-config .gitignore ignores by default; any new tracked file/dir needs an allowlist entry",
+    "SHOULD: memory content follows Serena's built-in mem:memory_maintenance conventions -- mem:core as graph root, references as `mem:name` in backticks with when-to-read guidance in the referring text, topic folders, dense bullets, no when-to-read inside the memory itself",
+    "SHOULD: keep the two preambles (SERENA_READ_PREAMBLE / SERENA_EDIT_PREAMBLE) brace-free plain strings (test_preambles_have_no_braces)"
+  ],
+  "entry_points": [
+    "conventions/documentation.md - authoritative CLAUDE.md=pure-index / README.md=invisible-knowledge spec; the SUBDIRECTORY CLAUDE.md template and 'CLAUDE.md = pure index' principle are what gets replaced",
+    "conventions/code-navigation.md:Memory section + Role Rules - says memories are Tier 3 'written by the main session', read-only for sub-agents; must be rewritten to make memories the index tier and define who writes them",
+    "skills/scripts/skills/lib/workflow/prompts/serena.py:SERENA_POLICY, SERENA_MEMORY_READ_METHODS, SERENA_SUBAGENT_DENIED_METHODS - preamble line 'Memories ... Tier 3 below CLAUDE.md/README.md' must change; tuples mirror the convention",
+    "skills/scripts/tests/test_serena_policy.py:test_convention_mentions_every_method/test_convention_methods_are_known/test_no_hallucinated_mcp_names/FORBIDDEN_PHRASES - the sync guard that any convention/preamble change must satisfy",
+    "agents/architect.md, developer.md, debugger.md, quality-reviewer.md, technical-writer.md - each has a Convention Hierarchy table (Tier 2 CLAUDE.md/README.md, Tier 3 conventions + Serena memories) and a Knowledge Strategy block ('CLAUDE.md = navigation index', 'Always explore CLAUDE.md at project root and relevant subdirectories'); quality-reviewer PHASE 1 discovery checklist and verification_checkpoint reference reading CLAUDE.md; debugger pre_investigation step 0 reads CLAUDE.md; developer RULE 2.5 refuses milestones targeting CLAUDE.md/README.md and verification q1 'CLAUDE.md pattern followed?'",
+    "skills/scripts/skills/planner/technical_writer/exec_docs_execute.py:get_step_guidance step 1 deliverables + step 3 'CLAUDE.md Index Format' - regenerates per-directory CLAUDE.md tables after implementation; sibling exec_docs.py (router), exec_docs_qr_fix.py, plan_docs.py, plan_docs_execute.py, plan_docs_qr_fix.py",
+    "skills/scripts/skills/planner/quality_reviewer/plan_docs_qr_decompose.py, plan_docs_qr_verify.py, impl_docs_qr_decompose.py, impl_docs_qr_verify.py - QR checks for CLAUDE.md format/drift during docs phases",
+    "skills/doc-sync/SKILL.md + references/trigger-patterns.md - repository-wide CLAUDE.md audit/migrate/index workflow; becomes memory-sync or is retired",
+    "skills/scripts/skills/codebase_analysis/analyze.py:SYNTHESIZE_INSTRUCTIONS (step 4) - ephemeral chat summary; natural place to persist findings into memories (main session, allowed to write)",
+    "skills/scripts/skills/lib/workflow/cli.py:mode_main/_serena_preamble_for - injects preamble at step 1; unchanged mechanism but the preamble text changes",
+    "README.md:Context Hygiene section + Doc Sync section - describes the two-file-per-directory pattern and token budgets; must describe the memory graph instead",
+    "skills/scripts/skills/planner/README.md and skills/README.md - architecture docs referencing docs phases / CLAUDE.md maintenance (check for drift)"
+  ],
+  "rejected_alternatives": [
+    ".claude/rules/ path-scoped rules as the replacement index - same trigger limitation (loads only on host Read/Write/Edit or cat/head on a matching file; serena_repl reads never trigger it), so it inherits the exact failure being fixed",
+    "Keeping subdirectory CLAUDE.md files and merely instructing agents to Read them explicitly - that is the status quo tax: every agent reads the whole ancestor chain (~1.3k tokens for a 3-level path, measured), and 52 files / ~2,600 lines of maintenance machinery stay",
+    "Moving README.md invisible knowledge into memories too - memories are gitignored (.serena) in both repos and not human-visible in the tree; README.md stays committed and shared. Only the index role moves",
+    "Letting the technical-writer sub-agent call s.mem.write_memory directly - violates the single-writer rule in code-navigation.md unless its phase is proven non-parallel; preferred default is the TW returns a memory delta that the orchestrator/main session applies (decision point captured as assumption)",
+    "Committing .serena/memories to git as part of this plan - orthogonal decision with .gitignore/allowlist and claude-env .claudeproject implications; deferred"
+  ],
+  "current_understanding": [
+    "Claude Code loads subdirectory CLAUDE.md files on demand only when Claude uses Read/Write/Edit on a file in that directory, or a single-file cat/head via Bash (code.claude.com/docs/en/memory, 'How CLAUDE.md files load'). MCP tool calls are not a trigger",
+    "Verified 2026-10-18 in this container: s.fs.read_file('claude-config/skills/cc-history/SKILL.md') via serena_repl injected no CLAUDE.md; the Read tool on the same file injected claude-config/CLAUDE.md, skills/CLAUDE.md and skills/cc-history/CLAUDE.md (~5 KB, ~1.3k tokens)",
+    "conventions/code-navigation.md forbids Read for discovery on code files and routes code reads through s.lsp (serena_repl); consequently nested CLAUDE.md files never auto-load for code reads and only reach context when an agent explicitly Reads them (all five agents are instructed to) or opens a doc file",
+    "Inventory: 52 CLAUDE.md files (~53 KB) in claude-config excluding skills/prompt-engineer/papers (65 incl. papers); 8 in claude-env; ~2,600 lines of maintenance machinery (documentation.md, doc-sync SKILL.md + trigger-patterns.md, technical_writer/*.py, quality_reviewer/{plan,impl}_docs_qr_*.py)",
+    "Serena memory facade (s.mem): list_memories(topic) -> names; read_memory; write_memory(name, content) with '/' topics; edit_memory(needle, repl, mode); rename_memory updates `mem:` references; delete_memory; onboarding() returns instructions to write mem:core, tech_stack, suggested_commands, conventions, task_completion (+ per-module <module>/core) after reading mem:memory_maintenance",
+    "mem:memory_maintenance (Serena built-in, read-only, present at /workspace/.serena/memories/memory_maintenance.md) defines: names-only listing at session start, mem:core as graph root, `mem:name` backtick references with when-to-read guidance in the referring text, topic folders, dense bullets, add/update threshold (stable non-obvious conventions only), `serena memories check` CLI for stale references",
+    "initial_instructions returns the memory name list to every caller; every claude-config sub-agent run calls it once for its own session id (code-navigation.md Interface), so sub-agents see memory names at zero marginal cost",
+    "No script under skills/scripts/skills calls any s.mem.* method (grep confirmed); onboarding has never been run for this workspace; the five existing memories (docker-env/*, docker_c_dev_env/*) date from April 2026 and are stale",
+    "Memory storage here: /workspace/.serena/memories (project) and SERENA_HOME=/home/codeuser/.serena for global/; /workspace/.gitignore line 8 ignores .serena; claude-config .gitignore is an allowlist so .serena is untracked there too",
+    "Preamble injection: cli.py mode_main injects SERENA_READ_PREAMBLE or SERENA_EDIT_PREAMBLE at step 1 (edit variant only for exec_* scripts of developer/technical_writer); leaf sub-agent scripts (deepthink.subagent, codebase_analysis.subagent, refactor.explore) prepend SERENA_READ_PREAMBLE themselves; orchestrators never inject",
+    "Root CLAUDE.md files (cwd and ancestors) load at launch and are unaffected; ~/.claude/CLAUDE.md (1.9 KB) + claude-env.md (2.8 KB) load every session regardless"
+  ],
+  "assumptions": [
+    "The technical-writer docs pass runs sequentially after the developer wave within a milestone and is never dispatched in parallel with another memory-writing agent (M) -- if confirmed, TW could be granted a single-writer exemption; default plan has TW emit a memory delta for the orchestrator to apply",
+    "The planner orchestrator (executor.py) runs in the main session, which holds Serena's manual and may call s.mem write methods (H) -- code-navigation.md says memories are 'written by the main session'",
+    "Serena's name-only memory listing plus a `mem:core` read is cheaper per session than the explicit CLAUDE.md ancestor-chain reads agents perform today (H for code-heavy sessions; M for doc-only sessions where nested CLAUDE.md loaded anyway)",
+    "Deleting subdirectory CLAUDE.md files inside claude-config does not break any script: no .py file reads CLAUDE.md content at runtime; the 11 .py files mentioning 'CLAUDE.md' do so in prompt text only (H; grep count 36 mentions across 11 files -- verify during exploration)",
+    "skills/prompt-engineer/papers/**/CLAUDE.md (13 files) are paper-index stubs and can be deleted with the rest or kept as plain README notes (M -- decide in plan)",
+    "The hallucination test (test_no_hallucinated_mcp_names) will not be affected by referencing Serena CLI commands like `serena memories check` since it only scans mcp__serena__ names (H)"
+  ],
+  "invisible_knowledge": [
+    "Design rationale: the original two-file-per-directory pattern assumed Claude Code's on-demand CLAUDE.md loading would deliver path-scoped indexes for free; the Serena-first navigation policy (commit 0de7300, migrated to REPL in 9324b2f) silently invalidated that assumption for code files. The replacement makes discoverability explicit (memory names at session start + mem:core graph) rather than relying on a host trigger",
+    "Invariant: exactly one writer for project memories at any time; sub-agents read only. Races between parallel sub-agents corrupt shared memory silently",
+    "Invariant: README.md remains the only committed, human-visible carrier of invisible knowledge; memories are an index/navigation layer plus durable conventions, not a replacement for README.md content",
+    "Tradeoff accepted: memories are machine-local (gitignored) so a fresh clone starts with no index until onboarding runs; root CLAUDE.md + README.md guarantee a baseline on any host, Serena or not",
+    "Tradeoff accepted: memories are not path-triggered; agents must decide to read them. Mitigation: referring text in mem:core carries the when-to-read triggers (same WHAT/WHEN contract as the old tables)",
+    "Invariant: conventions/code-navigation.md and prompts/serena.py must stay in lockstep; the test suite enforces the mirror in both directions via the s.<facade>.<method> regex -- any new memory method mentioned in prose must exist in a tuple and vice versa",
+    "Token budget rationale from README.md (~200 tokens CLAUDE.md, ~500 README.md) carries over to memories: mem:core should stay a compact source map; detail lives in per-module memories",
+    "The planner workflow is the mechanism that keeps the knowledge hierarchy maintained automatically; whatever replaces CLAUDE.md index updates must be hooked into the same post-implementation docs pass, otherwise the index rots exactly as the README warns"
+  ],
+  "reference_docs": [
+    "/workspace/claude-config/README.md - workflow philosophy; Context Hygiene section defines the CLAUDE.md/README.md pattern being replaced; Container Environments invariants",
+    "/workspace/claude-config/conventions/documentation.md - authoritative CLAUDE.md/README.md format spec",
+    "/workspace/claude-config/conventions/code-navigation.md - Serena REPL policy, Role Rules, Sub-Agent Grants, Sync section",
+    "/workspace/claude-config/skills/README.md - prompt patterns, naming, anti-patterns; REQUIRED before modifying any Python file in scripts/",
+    "/workspace/claude-config/skills/scripts/skills/planner/README.md - planner architecture, state files, QR verdict transitions, docs phases",
+    "/workspace/.serena/memories/memory_maintenance.md - Serena's memory style/naming/reference/threshold conventions (read-only built-in)",
+    "https://code.claude.com/docs/en/memory - 'How CLAUDE.md files load' (on-demand trigger rules), project rules, auto memory",
+    "/home/codeuser/.claude/projects/-workspace/memory/serena-reads-skip-nested-claude-md.md - session note with the verified trigger finding",
+    "/home/codeuser/.claude/projects/-workspace/memory/claude-config-edits-go-to-workspace-checkout.md - edit location rule and patch-transfer recipe"
+  ]
+}

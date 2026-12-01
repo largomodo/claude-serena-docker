@@ -70,29 +70,19 @@ RUN bash /usr/local/share/claude-env/install/install-lombok.sh "${LOMBOK_VERSION
 RUN chown -R codeuser:codeuser /opt/jdtls /opt/lombok
 
 # Node 24 LTS is variant-local at /opt/node and shadows the base image's apt
-# Node 22.x via PATH (apt nodejs/npm stay installed but unreferenced; other
-# variants keep using them). Angular 22's engine check (Node ^22.22.3 ||
+# Node 22.x via PATH (apt nodejs/npm stay installed but unreferenced).
+# Angular 22's engine check (Node ^22.22.3 ||
 # ^24.15.0 || ^26.0.0) rejects apt's 22.22.1, and the check applies to
 # project-local CLIs too -- no pin-level workaround exists. Pinned via the
-# NODE_VERSION compose arg. (ref: DL-013 in plan-docker-angular-implementation.md)
+# NODE_VERSION compose arg. The shared script owns the download and the
+# SHASUMS256.txt verification; x86, 68k and android run the same script for
+# REA's Node. (ref: DL-013 in plan-docker-angular-implementation.md)
 ARG NODE_VERSION
-ARG NODE_DIST="node-v${NODE_VERSION}-linux-x64"
-ARG NODE_URL="https://nodejs.org/dist/v${NODE_VERSION}/${NODE_DIST}.tar.gz"
-ARG NODE_CHECKSUM_URL="https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt"
 
 RUN test -n "${NODE_VERSION}" || { echo "ERROR: NODE_VERSION unset -- build via ./build.sh"; exit 1; }
 
-# SHASUMS256.txt covers ~30 release assets per Node version, unlike the JDK's
-# single-asset checksum file rewritten in place above -- grep isolates the
-# line for this exact tarball before piping it to sha256sum -c, so the
-# verification cannot pass against the wrong asset.
-RUN set -eux; \
-    curl -L -o SHASUMS256.txt "${NODE_CHECKSUM_URL}"; \
-    curl -L -o "${NODE_DIST}.tar.gz" "${NODE_URL}"; \
-    grep " ${NODE_DIST}.tar.gz$" SHASUMS256.txt | sha256sum -c -; \
-    mkdir -p /opt/node; \
-    tar -xzf "${NODE_DIST}.tar.gz" -C /opt/node --strip-components=1; \
-    rm "${NODE_DIST}.tar.gz" SHASUMS256.txt
+COPY resources/snippets/shared/install-node.sh /usr/local/share/claude-env/install/install-node.sh
+RUN bash /usr/local/share/claude-env/install/install-node.sh "${NODE_VERSION}"
 
 # ENV PATH sits before the Angular CLI install below so the bundled npm 11
 # performs it and the global CLI lands under /opt/node -- nothing touches the

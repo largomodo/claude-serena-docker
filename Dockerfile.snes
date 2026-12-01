@@ -7,15 +7,15 @@ ARG JAVA_LANG_VERSION=25
 ARG ADOPTIUM_VERSION=25.0.5.1
 ARG ADOPTIUM_BUILD=2
 
-# ghidra-snes-loader's Gradle 8.5 wrapper cannot run on JDK 25 (Gradle 9.1+
-# needed), so the extension builds on a JDK 21 that never reaches the image.
-# Drop these ARGs once a SnesLoader release ships a Gradle 9.1+ wrapper.
-# The build JVM executes downloaded Gradle
-# code, so it carries current security fixes. Like the image JDK it is a
-# 4-component respin that resolves through the same URL template.
-ARG GRADLE_JDK_LANG_VERSION=21
-ARG GRADLE_JDK_VERSION=21.0.13.1
-ARG GRADLE_JDK_BUILD=2
+# ghidra-snes-loader v0.1.0 ships a Gradle 8.5 wrapper, and the pinned
+# Ghidra's support/buildExtension.gradle refuses anything below Gradle 9.1.
+# The build RUN below repoints the wrapper at this Gradle and adds the
+# distribution digest (services.gradle.org/distributions/<zip>.sha256) so the
+# wrapper verifies its download. Gradle 9.1 runs on the image's JDK 25, so no
+# separate build JDK is needed. Drop these ARGs and the wrapper edit once a
+# SnesLoader release ships a Gradle 9.1+ wrapper.
+ARG SNES_GRADLE_VERSION=9.1.0
+ARG SNES_GRADLE_SHA256=a17ddd85a26b6a7f5ddb71ff8b05fc5104c0202c6e64782429790c933686c806
 
 # Ghidra pins come from the x-ghidra-toolchain anchor in docker-compose.yml,
 # shared with x86, 68k and android. No defaults here: a bare `docker build` fails in
@@ -27,7 +27,8 @@ ARG GHIDRA_SHA256
 
 # SNES loader extension and 65816 processor module: tags pinned in the snes
 # service args of docker-compose.yml (both repos ship releases since
-# 2026-02-28; v0.1.0 targets Ghidra 12.0.3 and builds against 12.1.4).
+# 2026-02-28; v0.1.0 targets Ghidra 12.0.3; the build RUN below patches it for the
+# pinned Ghidra).
 ARG SNES_LOADER_REPO=https://github.com/ViewtifulSlayer/ghidra-snes-loader.git
 ARG SNES_LOADER_REF
 ARG GHIDRA_65816_REPO=https://github.com/ViewtifulSlayer/ghidra-65816.git
@@ -54,22 +55,33 @@ RUN bash /usr/local/share/claude-env/install/install-ghidra.sh "${GHIDRA_VERSION
 
 # Build SNES/65816 toolchain: loader extension + processor module + Sleigh compilation.
 # Nested SnesLoader extraction guard prevents double-nesting on re-run.
-# The 65816.cspec patch: Ghidra 12.1 dropped the `type` attribute of
+# The 65816.cspec patch: Ghidra 12.1 and later dropped the `type` attribute of
 # <prototype> from compiler_spec.rxg, and ghidra-65816 v0.1.0 (written for
 # 12.0.3) still carries type="unknown" on its __unknowncall prototype. The
 # validator then rejects the cspec at import ("unexpected attribute type")
 # and every 65816 import fails with 'Compiler spec "default" is not
 # supported'. The grep guard fails the build once upstream drops the
 # attribute, so this patch is removed rather than left matching nothing.
-# The gradlew step runs on a throwaway JDK 21 in /tmp/gradle-jdk, installed
-# and deleted inside this RUN so it never reaches an image layer.
-# Ghidra's compiler level is 21, so the built extension loads on the image's JDK 25.
+# The SnesLoader.java patch: Ghidra 12.2 changed Loader.supportsLoadIntoProgram()
+# to supportsLoadIntoProgram(Program), so v0.1.0's @Override no longer
+# compiles; the sed adds the parameter (the method still returns false) behind
+# the same kind of grep guard.
+# The gradlew step runs on the image JDK with the wrapper repointed as
+# described at SNES_GRADLE_VERSION; the grep guard fails the build once
+# upstream moves off the 8.5 wrapper, so the edit is removed rather than left
+# matching nothing.
 RUN set -eux; \
     test -n "${SNES_LOADER_REF}" && test -n "${GHIDRA_65816_REF}" || { echo "ERROR: SNES_LOADER_REF / GHIDRA_65816_REF are empty -- pins live in the snes service args of docker-compose.yml"; exit 1; }; \
-    bash /usr/local/share/claude-env/install/install-jdk.sh "${GRADLE_JDK_LANG_VERSION}" "${GRADLE_JDK_VERSION}" "${GRADLE_JDK_BUILD}" /tmp/gradle-jdk; \
     git clone --depth 1 --branch "${SNES_LOADER_REF}" "${SNES_LOADER_REPO}" /tmp/ghidra-snes-loader; \
     cd /tmp/ghidra-snes-loader/SnesLoader; \
-    JAVA_HOME=/tmp/gradle-jdk GHIDRA_INSTALL_DIR=/opt/ghidra ./gradlew buildExtension; \
+    WRAPPER=gradle/wrapper/gradle-wrapper.properties; \
+    grep -q 'gradle-8\.5-bin\.zip' "$WRAPPER" || { echo "ERROR: SnesLoader no longer ships the Gradle 8.5 wrapper -- drop the wrapper edit and SNES_GRADLE_* from Dockerfile.snes"; exit 1; }; \
+    sed -i "s/gradle-8\.5-bin\.zip/gradle-${SNES_GRADLE_VERSION}-bin.zip/" "$WRAPPER"; \
+    echo "distributionSha256Sum=${SNES_GRADLE_SHA256}" >> "$WRAPPER"; \
+    LOADER_SRC=src/main/java/snesloader/SnesLoader.java; \
+    grep -q 'public boolean supportsLoadIntoProgram() {' "$LOADER_SRC" || { echo "ERROR: SnesLoader.java no longer declares supportsLoadIntoProgram() -- upstream adapted to the Ghidra 12.2 Loader API; drop this sed patch from Dockerfile.snes"; exit 1; }; \
+    sed -i 's/public boolean supportsLoadIntoProgram() {/public boolean supportsLoadIntoProgram(Program program) {/' "$LOADER_SRC"; \
+    GHIDRA_INSTALL_DIR=/opt/ghidra ./gradlew buildExtension; \
     mkdir -p /opt/ghidra/Ghidra/Extensions/SnesLoader; \
     unzip -q dist/ghidra_*_SnesLoader.zip -d /opt/ghidra/Ghidra/Extensions/SnesLoader; \
     if [ ! -f /opt/ghidra/Ghidra/Extensions/SnesLoader/extension.properties ]; then \
@@ -84,11 +96,11 @@ RUN set -eux; \
     git clone --depth 1 --branch "${GHIDRA_65816_REF}" "${GHIDRA_65816_REPO}" /tmp/ghidra-65816; \
     cp -r /tmp/ghidra-65816 /opt/ghidra/Ghidra/Processors/65816; \
     CSPEC=/opt/ghidra/Ghidra/Processors/65816/data/languages/65816.cspec; \
-    grep -q ' type="unknown"' "$CSPEC" || { echo "ERROR: 65816.cspec no longer carries type=\"unknown\" -- upstream fixed it for Ghidra 12.1; drop this sed patch from Dockerfile.snes"; exit 1; }; \
+    grep -q ' type="unknown"' "$CSPEC" || { echo "ERROR: 65816.cspec no longer carries type=\"unknown\" -- upstream fixed it; drop this sed patch from Dockerfile.snes"; exit 1; }; \
     sed -i 's/ type="unknown"//' "$CSPEC"; \
     /opt/ghidra/support/sleigh /opt/ghidra/Ghidra/Processors/65816/data/languages/65816.slaspec; \
     mkdir -p /opt/ghidra/Ghidra/Scripts; \
-    rm -rf /tmp/ghidra-snes-loader /tmp/ghidra-65816 /tmp/gradle-jdk /root/.gradle \
+    rm -rf /tmp/ghidra-snes-loader /tmp/ghidra-65816 /root/.gradle \
            /opt/ghidra/Ghidra/Processors/65816/.git
 
 RUN chown -R codeuser:codeuser /opt/ghidra

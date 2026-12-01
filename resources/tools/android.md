@@ -4,11 +4,11 @@
 
 | Tool | What |
 | --- | --- |
-| `rea` `analyzeHeadless` `r2` | REA CLI; Ghidra 12.1 headless; radare2 for native .so |
+| `rea` `analyzeHeadless` `r2` | REA CLI; Ghidra 12.2 headless; radare2 for native .so |
 | `jadx` `apktool` | DEX decompiler; resource and smali decode/rebuild |
 | `adb` `aapt2` `apksigner` `zipalign` `d8` | Android SDK platform and build tools |
 | `frida` `frida-ps` `objection` | Frida 17.23.2 clients |
-| `mitmdump` | mitmproxy 12.2.3 capture |
+| `mitmdump` | mitmproxy 12.3.1 capture |
 | `blutter` `hbc-decompiler` `cpp2il` | Flutter, React Native Hermes, Unity Cpp2IL |
 
 ## Environment (android)

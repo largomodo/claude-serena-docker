@@ -11,12 +11,14 @@
 # image reproducible: `rea update` is deliberately unsupported (the prefix is
 # root-owned, like Serena's clone); bump REA_VERSION and rebuild instead.
 # The npm cache is cleared because the ~400 MB of tarballs would otherwise
-# stay in the layer. Node and npm come from the base image (Ubuntu apt Node
-# 22, inside REA's declared engine range).
+# stay in the layer. Node and npm are the ones install-node.sh put at
+# /opt/node: the calling Dockerfile runs that script and prepends
+# /opt/node/bin to PATH before this one, because REA's launcher exits on a
+# Node outside its engines.node range and the base image's apt Node is older.
 #
 # Usage: install-rea.sh <rea_version> [keep-frida]
-#   e.g. install-rea.sh 6.7.0
-#        install-rea.sh 6.7.0 keep-frida
+#   e.g. install-rea.sh 7.0.0
+#        install-rea.sh 7.0.0 keep-frida
 set -eux
 
 if [ $# -lt 1 ] || [ $# -gt 2 ] || [ -z "$1" ] \
@@ -37,14 +39,18 @@ REA_PREFIX=/opt/rea
 REA_PACKAGE="${REA_PREFIX}/lib/node_modules/rea-agents"
 
 # `frida` is REA's only optional dependency: a 110 MB native agent for
-# dynamic instrumentation that the x86 and 68k images do not use. npm 9
-# ignores --omit=optional for global installs (verified with the base image's
-# npm 9.2), so the module is removed after the install; REA treats a missing
-# optional dependency as "frida unavailable" and every Ghidra-backed command
-# still works (verified: raw m68k and DOS COM analysis after removal). The
-# android image passes keep-frida because REA's Frida provider needs the
-# module.
-npm install -g --prefix "${REA_PREFIX}" --omit=optional "rea-agents@${REA_VERSION}"
+# dynamic instrumentation that the x86 and 68k images do not use.
+# --omit=optional asks npm to skip it, and the module is removed afterwards
+# as well because npm has ignored that flag for global installs (seen with
+# npm 9.2); REA treats a missing optional dependency as "frida unavailable"
+# and every Ghidra-backed command still works. The android image passes
+# keep-frida because REA's Frida provider needs the module, so that install
+# runs without the flag and then checks the module is present.
+if [ "${KEEP_FRIDA}" = true ]; then
+    npm install -g --prefix "${REA_PREFIX}" "rea-agents@${REA_VERSION}"
+else
+    npm install -g --prefix "${REA_PREFIX}" --omit=optional "rea-agents@${REA_VERSION}"
+fi
 if [ "${KEEP_FRIDA}" = true ]; then
     test -f "${REA_PACKAGE}/node_modules/frida/package.json"
 else
@@ -53,10 +59,20 @@ fi
 npm cache clean --force
 rm -rf /root/.npm
 
-ln -s "${REA_PREFIX}/bin/rea" /usr/local/bin/rea
+# /usr/local/bin/rea is a wrapper, not a symlink: REA's entry script starts
+# through `#!/usr/bin/env node`, so a caller whose PATH lacks /opt/node/bin
+# (sudo's secure_path, an MCP client with a reduced environment) would run it
+# on the apt Node and hit the engine check. The wrapper puts /opt/node/bin
+# first for REA and everything it spawns.
+cat > /usr/local/bin/rea <<EOF
+#!/bin/sh
+PATH="/opt/node/bin:\${PATH}" exec "${REA_PREFIX}/bin/rea" "\$@"
+EOF
+chmod 0755 /usr/local/bin/rea
 
 # The version check catches a dist-tag or range sneaking in through the
-# pin; the skill check guards the path register_rea_mcp copies from.
-test "$(/usr/local/bin/rea --version)" = "${REA_VERSION}"
+# pin, and runs with the apt Node first on PATH so it also proves the wrapper
+# selects /opt/node; the skill check guards the path register_rea_mcp copies from.
+test "$(PATH="/usr/bin:/bin" /usr/local/bin/rea --version)" = "${REA_VERSION}"
 test -f "${REA_PACKAGE}/skills/reverse-engineer-anything/SKILL.md"
 test -f "${REA_PACKAGE}/bridge/ghidra/ReaGhidraBridge.java"
