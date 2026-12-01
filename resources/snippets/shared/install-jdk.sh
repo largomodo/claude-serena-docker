@@ -15,8 +15,8 @@
 # (ref: DL-001 in plan-refactor-improvement-work-items.md, DL-002 in plan-refactor-improvement-work-items.md)
 #
 # Usage: install-jdk.sh <java_lang_version> <adoptium_version> <adoptium_build> [target_dir]
-#   e.g. install-jdk.sh 25 25.0.4.1 1
-#        install-jdk.sh 21 21.0.12.1 1 /tmp/gradle-jdk
+#   e.g. install-jdk.sh 25 25.0.5.1 2
+#        install-jdk.sh 21 21.0.13.1 2 /tmp/gradle-jdk
 set -eux
 
 if { [ $# -ne 3 ] && [ $# -ne 4 ]; } || [ -z "$1" ] || [ -z "$2" ] || [ -z "$3" ] || { [ $# -eq 4 ] && [ -z "$4" ]; }; then

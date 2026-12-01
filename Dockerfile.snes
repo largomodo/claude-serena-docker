@@ -4,8 +4,8 @@ FROM claude-env-base:${BASE_TAG}
 USER root
 
 ARG JAVA_LANG_VERSION=25
-ARG ADOPTIUM_VERSION=25.0.4.1
-ARG ADOPTIUM_BUILD=1
+ARG ADOPTIUM_VERSION=25.0.5.1
+ARG ADOPTIUM_BUILD=2
 
 # ghidra-snes-loader's Gradle 8.5 wrapper cannot run on JDK 25 (Gradle 9.1+
 # needed), so the extension builds on a JDK 21 that never reaches the image.
@@ -14,8 +14,8 @@ ARG ADOPTIUM_BUILD=1
 # code, so it carries current security fixes. Like the image JDK it is a
 # 4-component respin that resolves through the same URL template.
 ARG GRADLE_JDK_LANG_VERSION=21
-ARG GRADLE_JDK_VERSION=21.0.12.1
-ARG GRADLE_JDK_BUILD=1
+ARG GRADLE_JDK_VERSION=21.0.13.1
+ARG GRADLE_JDK_BUILD=2
 
 # Ghidra pins come from the x-ghidra-toolchain anchor in docker-compose.yml,
 # shared with x86, 68k and android. No defaults here: a bare `docker build` fails in

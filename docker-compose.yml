@@ -22,8 +22,8 @@
 #   1.60.0 / 202606262232 / e94c303d8198f977930803582738771fd18c52c5492878410bf222b1aa81ef1d
 x-java-toolchain: &java-toolchain
   JAVA_LANG_VERSION: "25"
-  ADOPTIUM_VERSION: "25.0.4.1"
-  ADOPTIUM_BUILD: "1"
+  ADOPTIUM_VERSION: "25.0.5.1"
+  ADOPTIUM_BUILD: "2"
   JDTLS_VERSION: "1.63.0"
   JDTLS_TIMESTAMP: "202610191322"
   JDTLS_SHA256: "b1f2abe0b3cccb462cf64fb4a5587c7d09df60cf8be7748b152cbd89d018bdc4"
@@ -161,7 +161,7 @@ services:
         # Full version (not major): nodejs.org tarball URLs and SHASUMS256.txt
         # are per-release. v24 LTS. Must stay inside the Angular range above.
         # Angular 22 accepts Node ^22.22.3 || ^24.15.0 || ^26.0.0.
-        NODE_VERSION: "24.22.0"
+        NODE_VERSION: "24.23.0"
         # Full-version pin means Node security patches require a manual bump
         # here; apt Node in the other eleven variants tracks Ubuntu's security
         # updates automatically.
@@ -170,15 +170,15 @@ services:
         BASE_TAG: ${BASE_TAG:-latest}
     image: claude-env-java-angular:${BASE_TAG:-latest}
 
-  # The KiCAD MCP source is pinned to a commit (tag v2.8.2) by the KICAD_MCP_REF
+  # The KiCAD MCP source is pinned to a commit (tag v2.9.0) by the KICAD_MCP_REF
   # ARG default in Dockerfile.kicad; override with --build-arg KICAD_MCP_REF=<sha|tag>. (ref: KI-002)
   # FREEROUTING_VERSION and FREEROUTING_SHA256 are pinned here, not in the
   # Dockerfile, so version and digest sit together and a bare docker build
   # fails the guard like the java variants. GitHub publishes no .sha256 for
   # the asset, so the digest is recorded by hand with its provenance:
-  # sha256 of freerouting-2.5.0.jar (64599107 bytes), a GitHub release asset at
-  # https://github.com/freerouting/freerouting/releases/download/v2.5.0/freerouting-2.5.0.jar,
-  # verified 2026-10-20. When bumping, run
+  # sha256 of freerouting-2.6.0.jar (66225929 bytes), a GitHub release asset at
+  # https://github.com/freerouting/freerouting/releases/download/v2.6.0/freerouting-2.6.0.jar,
+  # verified 2026-12-01. When bumping, run
   # `curl -fsSL <release jar url> | sha256sum` and update digest, size and date
   # together. Dockerfile.kicad has no default for either value; the digest must
   # match the jar served for the version. The pinned release is class file v69
@@ -188,8 +188,8 @@ services:
       context: .
       dockerfile: Dockerfile.kicad
       args:
-        FREEROUTING_VERSION: "2.5.0"
-        FREEROUTING_SHA256: "f6f51bb02245e8e717f9359bd260cc9c5c0b1bc0acc8b7cb2cd5b8ffeb5de3c7"
+        FREEROUTING_VERSION: "2.6.0"
+        FREEROUTING_SHA256: "a2929fe37767a71d119f52ac99a1615a9aa2b0538742fa514ddafd72a7785729"
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
         BASE_TAG: ${BASE_TAG:-latest}
@@ -230,16 +230,17 @@ services:
 
   # Android reverse engineering. Every curl-fetched artifact is pinned by
   # version and full sha256 below (verified 2026-10-22 by downloading each into
-  # its own empty directory); Dockerfile.android has no defaults and fails its
+  # its own empty directory; jadx and platform-tools re-verified the same way
+  # on 2026-12-01); Dockerfile.android has no defaults and fails its
   # guard RUN on an out-of-compose build. Provenance (size, URL):
   #   jadx-headless-mcp-0.7.1-all.jar, 42619858 bytes,
   #     https://github.com/1013503897/jadx-headless-mcp/releases/download/v0.7.1/jadx-headless-mcp-0.7.1-all.jar
-  #   jadx-1.5.6.zip, 72646741 bytes,
-  #     https://github.com/skylot/jadx/releases/download/v1.5.6/jadx-1.5.6.zip
+  #   jadx-1.5.7.zip, 74766896 bytes,
+  #     https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip
   #   apktool_3.0.3.jar, 15478013 bytes,
   #     https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar
-  #   platform-tools_r37.0.1-linux.zip, 9054187 bytes,
-  #     https://dl.google.com/android/repository/platform-tools_r37.0.1-linux.zip
+  #   platform-tools_r37.0.3-linux.zip, 9571024 bytes,
+  #     https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip
   #   build-tools_r37_linux.zip, 66135704 bytes,
   #     https://dl.google.com/android/repository/build-tools_r37_linux.zip
   #   frida-server-17.23.2-android-arm64.xz, 17974124 bytes, and
@@ -284,12 +285,12 @@ services:
         <<: [*ghidra-toolchain, *rea-toolchain]
         JADX_MCP_VERSION: "0.7.1"
         JADX_MCP_SHA256: "6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75"
-        JADX_VERSION: "1.5.6"
-        JADX_SHA256: "545ea2be9c242511bc145755cf4bda2485ade42966e096f8b4d3da2a230e8974"
+        JADX_VERSION: "1.5.7"
+        JADX_SHA256: "1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3"
         APKTOOL_VERSION: "3.0.3"
         APKTOOL_SHA256: "dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423"
-        PLATFORM_TOOLS_VERSION: "37.0.1"
-        PLATFORM_TOOLS_SHA256: "d230f13842f60f782a8645f9c813f8f845bf36089ea7289f28c48f17979313f1"
+        PLATFORM_TOOLS_VERSION: "37.0.3"
+        PLATFORM_TOOLS_SHA256: "214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1"
         BUILD_TOOLS_VERSION: "37.0.0"
         BUILD_TOOLS_ZIP: "build-tools_r37_linux.zip"
         BUILD_TOOLS_SHA256: "01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060"

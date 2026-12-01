@@ -1,9 +1,11 @@
 #!/bin/bash
 # Container launch script for all claude-env variants.
-# Usage: ./launch.sh <variant> <host_path> [image_tag]
+# Usage: ./launch.sh [--raw-io] <variant> <host_path> [image_tag]
 #   variant:   java | c | c-pico | x86 | snes | 68k | image-dev | java-docker | java-angular | gowin | kicad | arduino | android
 #   host_path: host directory mounted to /workspace in the container
 #   image_tag: image tag (default: latest)
+#   --raw-io:  adds CAP_SYS_RAWIO for direct port I/O (e.g. a parallel port); off by default
+#              accepted in any position; `--` ends options. Command-line only: .env is sourced, so an env switch could stay on unnoticed
 #   android: devices are reached only through the host's adb server (no device passthrough)
 
 set -e
@@ -19,16 +21,52 @@ unset _TOKEN_BEFORE
 
 TAG="latest"
 
-# The variant list below is a hand-maintained copy of the docker-compose.yml
-# service names (also hand-listed in CLAUDE.md and README.md); generating it
-# from the compose file is deferred (issue-5).
+# usage() is the single exit path for every misuse branch (too few arguments,
+# unknown option, unknown variant) and for -h/--help; exiting 1 keeps the exit
+# status stable. The usage line is hand-copied in four places that change
+# together: the launch.sh header, usage() below, README.md and CLAUDE.md. The
+# variant list is a hand-maintained copy of the docker-compose.yml service
+# names (also hand-listed in CLAUDE.md and README.md); generating it from the
+# compose file is deferred (issue-5).
 usage() {
-    echo "Usage: $0 <variant> <host_path> [image_tag]" >&2
+    echo "Usage: $0 [--raw-io] <variant> <host_path> [image_tag]" >&2
     echo "  variant:   One of: java, c, c-pico, x86, snes, 68k, image-dev, java-docker, java-angular, gowin, kicad, arduino, android" >&2
     echo "  host_path: Path on host to mount to /workspace in container" >&2
     echo "  image_tag: Optional image tag (default: latest)" >&2
+    echo "  --raw-io:  Grant CAP_SYS_RAWIO (direct port I/O, e.g. a parallel port); off by default" >&2
     exit 1
 }
+
+# Options may appear anywhere on the command line; positionals keep their
+# order. `--` ends option parsing so a host path beginning with - stays
+# expressible.
+RAW_IO=false
+POSITIONAL=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --raw-io)
+            RAW_IO=true
+            ;;
+        # Help is routed to usage(); see the exit-status note above usage().
+        -h|--help)
+            usage
+            ;;
+        --)
+            shift
+            POSITIONAL+=("$@")
+            break
+            ;;
+        -*)
+            echo "Error: unknown option '$1'" >&2
+            usage
+            ;;
+        *)
+            POSITIONAL+=("$1")
+            ;;
+    esac
+    shift
+done
+set -- "${POSITIONAL[@]}"
 
 if [ $# -lt 2 ]; then
     usage
@@ -207,6 +245,31 @@ enable_host_adb() {
     fi
 }
 
+# Opt-in through --raw-io, for every variant. SYS_RAWIO lets root in the
+# container call ioperm/iopl for direct inb/outb port access (e.g. uCON64 on a
+# parallel port). Docker's default seccomp profile admits iopl/ioperm once the
+# capability is granted, so nothing else is relaxed. The capability lands in
+# the bounding set only: codeuser reaches it through sudo, not directly.
+# Anything in the container able to sudo, including an agent, can then write
+# host I/O ports and hang or compromise the host, which is why no variant arm
+# calls this function.
+# Kernel lockdown (Secure Boot) refuses port I/O to every process, and a
+# rootless or userns-remapped daemon cannot confer the capability on host
+# ports. Both are only warned about, because DOCKER_HOST may name a machine
+# other than the one this script inspects.
+enable_raw_io() {
+    SECURITY_ARGS+=(--cap-add SYS_RAWIO)
+    if [ -r /sys/kernel/security/lockdown ] \
+        && ! grep -q '\[none\]' /sys/kernel/security/lockdown; then
+        echo "Warning: host kernel lockdown is active ($(cat /sys/kernel/security/lockdown)); raw port I/O will be refused despite --raw-io" >&2
+    fi
+    # No timeout: the docker run that follows talks to the same daemon, so a
+    # hung daemon would block that call identically.
+    if docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -Eq 'rootless|userns'; then
+        echo "Warning: Docker daemon is rootless or userns-remapped; --raw-io cannot grant host port I/O" >&2
+    fi
+}
+
 case "$VARIANT" in
     java)
         enable_maven_cache
@@ -274,9 +337,19 @@ case "$VARIANT" in
         ;;
 esac
 
+# After the case, so an unknown variant fails before any preflight output and
+# no variant arm can enable the capability by default.
+if [ "$RAW_IO" = true ]; then
+    enable_raw_io
+fi
+
 echo "Launching container with mounted path: $ABSOLUTE_PATH"
 echo "Project name: $PROJECT_NAME"
 echo "Image: ${IMAGE_NAME}:${TAG}"
+# Printed on every raw-I/O launch so the elevated grant is visible per session.
+if [ "$RAW_IO" = true ]; then
+    echo "Raw port I/O: enabled (CAP_SYS_RAWIO) -- use sudo inside the container"
+fi
 
 # This is the single first-launch decision. The container never re-derives it:
 # init-workspace.sh reads CLAUDE_JSON_MOUNTED to choose between the bind-mounted
@@ -297,6 +370,11 @@ if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
     OAUTH_TOKEN_ARGS=(-e "CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN")
 fi
 
+# CLAUDE_ENV_RAW_IO is always passed (true or false), like CLAUDE_JSON_MOUNTED:
+# capabilities are fixed at container creation, so whoever is inside reads it
+# to learn whether a relaunch with --raw-io is needed. Being set only at launch,
+# it must never be listed in a tool-sheet "## Environment" table under
+# resources/tools: it is unset at build time, so check-tools.sh would fail.
 docker run -it --rm \
     -v "$ABSOLUTE_PATH:/workspace" \
     -v "$PERSIST_DIR/.claude:/home/codeuser/.claude" \
@@ -307,6 +385,7 @@ docker run -it --rm \
     "${OAUTH_TOKEN_ARGS[@]}" \
     -e "PROJECT_NAME=$PROJECT_NAME" \
     -e "VARIANT=$VARIANT" \
+    -e "CLAUDE_ENV_RAW_IO=$RAW_IO" \
     -p 24282:24282 \
     --init \
     "${DEVICE_ARGS[@]}" \

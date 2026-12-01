@@ -1,4 +1,4 @@
-# CLAUDE.md
+Let# CLAUDE.md
 
 Per-variant tool sheets concatenated at build time into the image and
 imported into every Claude Code session as ~/.claude/claude-env.md.

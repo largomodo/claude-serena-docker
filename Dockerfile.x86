@@ -7,8 +7,8 @@ USER root
 # (upstream issue #9495). REA compiles its Ghidra bridge with this JDK's
 # javac, so the full JDK (not a JRE) is required.
 ARG JAVA_LANG_VERSION=25
-ARG ADOPTIUM_VERSION=25.0.4.1
-ARG ADOPTIUM_BUILD=1
+ARG ADOPTIUM_VERSION=25.0.5.1
+ARG ADOPTIUM_BUILD=2
 
 # Ghidra and REA pins come from the x-ghidra-toolchain and x-rea-toolchain
 # anchors in docker-compose.yml, shared with snes (Ghidra), 68k and android

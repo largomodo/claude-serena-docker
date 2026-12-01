@@ -82,8 +82,10 @@ Build the image using the host's UID/GID context:
 ### 3. Launch
 Mount a local project directory to the container's workspace:
 ```bash
-./launch.sh <variant> /path/to/your/project [tag]
+./launch.sh [--raw-io] <variant> /path/to/your/project [tag]
 ```
+
+`--raw-io` adds `CAP_SYS_RAWIO` to the container (`--cap-add SYS_RAWIO`) so tools can use `ioperm`/`iopl` and `inb`/`outb` on host I/O ports, for example uCON64 on a PCI/PCIe parallel card. It is named for the capability, not the device: `--parallel-port` would understate what `CAP_SYS_RAWIO` grants and imply `/dev/parport*` passthrough, which does not happen. It is off by default, applies to every variant, and is accepted in any position (`--` ends option parsing; a host path beginning with `-` needs it). It is a command-line flag only, with no `.env` or environment equivalent, because `launch.sh` sources `.env` and a switch there could stay on unnoticed. The capability sits in the bounding set only, so run the tool through `sudo` (`sudo ucon64 ...`); `codeuser` itself has no effective capability. Port I/O needs no `/dev` node, and Docker's default seccomp profile admits `ioperm`/`iopl` once `CAP_SYS_RAWIO` is present, so no seccomp, AppArmor or `--privileged` relaxation is added. It requires a rootful Docker daemon on the host and a host kernel without lockdown; `launch.sh` warns about either condition and still launches, because `DOCKER_HOST` may name a different machine than the one it inspects. **Security consequence:** anything in the container that can use `sudo`, including an agent, can then write host I/O ports and hang or compromise the host. Launch with the flag only for sessions that need it. The container receives `CLAUDE_ENV_RAW_IO=true|false`, set at launch only: it must not appear in a tool-sheet `## Environment` table, because `check-tools.sh` runs at build time, where it is unset, and would fail the build. The base tool sheet (`resources/tools/base.md`) deliberately omits the variable: its token cap leaves no room, so agents learn about the switch from this README and not from the sheet; do not add a bullet there. Capabilities are fixed at container creation, so enabling it later means relaunching.
 
 On startup, the container:
 1. Pulls Claude Code configuration from GitHub
@@ -166,7 +168,7 @@ claude mcp add serena -- serena start-mcp-server --context claude-code --project
 LSP servers have a cold-start issue where their initial startup exceeds Serena's 10-second LSP timeout. The init script retries with 5-second delays between attempts. The number of retries is 3 for the Java-bearing variants (java, java-docker, java-angular) and 2 for every other variant that creates a Serena project. The Java and C/C++ language servers are baked into the image, so no download happens on first index; the Angular LS and other SolidLSP-managed servers still download once into `~/.serena`.
 
 **image-dev / java-docker: Docker daemon fails to start (rootless DinD)**
-Rootless DinD requires kernel user namespace support (`sysctl kernel.unprivileged_userns_clone`). If `start-dockerd.sh` times out waiting for the daemon, check kernel support. Fallback: replace `SECURITY_ARGS` in `launch.sh` with `--privileged` for privileged-mode DinD (no Dockerfile changes needed).
+Rootless DinD requires kernel user namespace support (`sysctl kernel.unprivileged_userns_clone`). If `start-dockerd.sh` times out waiting for the daemon, check kernel support. The daemon's output is not shown on the terminal: it goes to `/run/user/<uid>/dockerd.log` inside the container, and the script prints the last lines of that file when startup fails. Fallback: replace `SECURITY_ARGS` in `launch.sh` with `--privileged` for privileged-mode DinD (no Dockerfile changes needed).
 
 **image-dev / java-docker: fuse-overlayfs fails (slow builds or device error)**
 Requires `/dev/fuse` accessible via the `--device /dev/fuse` flag. If builds are unexpectedly slow or fail with storage driver errors, the daemon may have fallen back to `vfs`. Pass `--storage-driver vfs` explicitly in `start-dockerd.sh` to force vfs mode.
@@ -210,6 +212,21 @@ The image predates the concat+check RUN, or a variant Dockerfile lost its sheet 
 
 **Agents do not mention container tools**
 Check `/memory` for the `@claude-env.md` import. Run `check-tools.sh ~/.claude/claude-env.md` in the container to verify the sheet is self-consistent. A missing import usually means the `~/.claude` checkout predates the claude-config hook commit — run `git pull`.
+
+**--raw-io: port I/O still fails with "Operation not permitted"**
+Check in this order:
+- The tool is not run through `sudo`. The capability is in the bounding set only; `codeuser` cannot use it directly.
+- The container was launched without `--raw-io`. Run `echo $CLAUDE_ENV_RAW_IO`; if it prints `false`, exit and relaunch with `./launch.sh --raw-io <variant> <path>`, since capabilities cannot be added to a running container.
+- Host kernel lockdown (Secure Boot) refuses port I/O to every process regardless of capability. Run `cat /sys/kernel/security/lockdown` on the host; the active mode is in brackets and must be `[none]`. There is no container-side workaround.
+- The host Docker daemon is rootless or userns-remapped, which cannot confer the capability over host ports. `docker info --format '{{.SecurityOptions}}'` shows `rootless` or `userns`.
+- Host `lp`/`parport_pc` drivers using the same port and interfering with the transfer. Run `lsmod | grep -E 'lp|parport_pc'` on the host; unload them (`sudo rmmod lp parport_pc`) or blacklist them while the tool runs.
+- If the diagnostic below prints `1`, the `ioperm` probe still returns `EPERM`, and the other causes are ruled out, the host's seccomp profile may be stricter than Docker's default, which admits `ioperm`/`iopl` once `CAP_SYS_RAWIO` is present. To confirm, relaunch once by hand with `--security-opt seccomp=unconfined` added to the `docker run` line; if the `EPERM` clears, the host profile differs. The fallback is a small custom seccomp profile allowing those two syscalls; `--privileged` and `seccomp=unconfined` are not kept as the fix.
+
+Diagnostics inside the container (the startup warnings from `launch.sh` cover the lockdown and rootless cases). The first prints `1` when `CAP_SYS_RAWIO`, bit 17, is in the bounding set; the second prints `0 ok` when `ioperm` succeeds:
+```bash
+echo $(( (0x$(awk '/CapBnd/{print $2}' /proc/self/status) >> 17) & 1 ))
+sudo python3 -c 'import ctypes,os; l=ctypes.CDLL(None,use_errno=True); r=l.ioperm(0x3010,3,1); print(r, os.strerror(ctypes.get_errno()) if r else "ok")'
+```
 
 **gowin: pragma protect / encrypted IP cores fail in OSS flow**
 The `fifo_hs.v` and other IP cores using `pragma protect` (encrypted IP) only work with the proprietary Gowin EDA (`gw_sh` or IDE). The OSS Yosys/Apicula flow cannot decrypt these cores. Use Gowin EDA for designs that require encrypted IP.
@@ -381,7 +398,7 @@ For contributors and maintainers — details on how the container works internal
 ### Container Lifecycle
 
 1. **Build time** (`Dockerfile.base` + `Dockerfile.<variant>`): Base image installs shared infrastructure; variant image adds domain toolchain and copies variant-specific Serena config. `VARIANT` env var is baked in. The last `RUN` concatenates `resources/tools/base.md` with the variant's tool sheet into `/usr/local/share/claude-env/claude-env.md` and runs `check-tools.sh` against it, failing the build on a mismatch.
-   - **image-dev / java-docker exception**: `start-dockerd.sh` replaces `init-workspace.sh` as the ENTRYPOINT, shared by both variants. It starts `dockerd-rootless.sh` as codeuser, polls until the daemon is ready, then execs `init-workspace.sh` to complete the standard init flow.
+   - **image-dev / java-docker exception**: `start-dockerd.sh` replaces `init-workspace.sh` as the ENTRYPOINT, shared by both variants. It starts `dockerd-rootless.sh` as codeuser with its output redirected to `/run/user/<uid>/dockerd.log`, polls until the daemon is ready, then execs `init-workspace.sh` to complete the standard init flow.
 2. **Runtime entry** (`resources/scripts/init-workspace.sh`): The ENTRYPOINT script provisions bind-mounted directories, clones/updates Claude config, copies the staged tool sheet to `~/.claude/claude-env.md` (aborting the launch if the image has none), copies Serena config templates, auto-detects project language, indexes via Serena, and registers the MCP server.
 3. **Interactive session**: Drops into bash; user runs `claude` to start AI-assisted coding.
 

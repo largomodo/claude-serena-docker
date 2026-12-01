@@ -44,11 +44,11 @@ FROM claude-env-base:${BASE_TAG}
 
 USER root
 
-# KiCad MCP source. The default is the commit tag v2.8.2 points to, pinned as a
+# KiCad MCP source. The default is the commit tag v2.9.0 points to, pinned as a
 # sha because tags can move; override with --build-arg KICAD_MCP_REF=<sha|tag>.
 # A floating ref such as main would change the MCP server source between rebuilds.
 ARG KICAD_MCP_REPO=https://github.com/mixelpixx/KiCAD-MCP-Server.git
-ARG KICAD_MCP_REF=670d2a9c48e1588f2e07edaf656b5e301fc55a50
+ARG KICAD_MCP_REF=9dd467c2ba8df09a23490cc0b463f3942e908cae
 
 # KiCad 9 + symbol/footprint libraries (--install-recommends), plus libcairo2 for
 # cairosvg. build-essential/nodejs/npm come from the base image (do not reinstall).
@@ -88,8 +88,8 @@ RUN set -eux; \
 # JDK 21 runtime fails with UnsupportedClassVersionError. Installed by the shared
 # install-jdk.sh. Pin via --build-arg ADOPTIUM_VERSION/ADOPTIUM_BUILD. (ref: KI-005)
 ARG JAVA_LANG_VERSION=25
-ARG ADOPTIUM_VERSION=25.0.4.1
-ARG ADOPTIUM_BUILD=1
+ARG ADOPTIUM_VERSION=25.0.5.1
+ARG ADOPTIUM_BUILD=2
 
 # The pins above are ARG defaults here; the Java variants run the same
 # script with the pins from the compose anchor.

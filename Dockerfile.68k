@@ -3,8 +3,21 @@ FROM claude-env-base:${BASE_TAG}
 
 USER root
 
-ENV VASM_URL=http://sun.hasenbraten.de/vasm/release/vasm.tar.gz
-ENV VLINK_URL=http://sun.hasenbraten.de/vlink/release/vlink.tar.gz
+# vasm and vlink come from Internet Archive captures of the upstream release
+# tarballs, not from sun.hasenbraten.de directly: upstream serves one
+# unversioned vasm.tar.gz / vlink.tar.gz that changes in place with each
+# release and publishes no checksum, and the host answers 403/404 for both
+# paths (observed 2026-12-01). The `id_` capture URLs return the original
+# bytes, which the sha256 pins verify. Capture 20260903181732 holds
+# vasm 2.0f (605655 bytes) and vlink 0.18a (269537 bytes).
+# To bump: pick a newer capture of
+# http://sun.hasenbraten.de/{vasm,vlink}/release/{vasm,vlink}.tar.gz (or the
+# upstream URL itself once it serves again), run `curl -fsSL <url> | sha256sum`,
+# and update URL, digest, version and size together.
+ARG VASM_URL=https://web.archive.org/web/20260903181732id_/http://sun.hasenbraten.de/vasm/release/vasm.tar.gz
+ARG VASM_SHA256=c84b2de1cbb87831795fe64a85c5d9a7002a766e3a7c30b0a2d7d5e99d878f49
+ARG VLINK_URL=https://web.archive.org/web/20260903181732id_/http://sun.hasenbraten.de/vlink/release/vlink.tar.gz
+ARG VLINK_SHA256=8d151cdd30a4feb575a364e68810c2bc300fe1a7c074dbbee6fd1175a6c5bfae
 
 # JDK pins are ARG defaults, kept in step with the other ARG-default JDK pin
 # sites (Dockerfile.x86, Dockerfile.snes, Dockerfile.kicad, Dockerfile.android);
@@ -14,8 +27,8 @@ ENV VLINK_URL=http://sun.hasenbraten.de/vlink/release/vlink.tar.gz
 # (upstream issue #9495). REA compiles its Ghidra bridge with this JDK's
 # javac, so the full JDK (not a JRE) is required.
 ARG JAVA_LANG_VERSION=25
-ARG ADOPTIUM_VERSION=25.0.4.1
-ARG ADOPTIUM_BUILD=1
+ARG ADOPTIUM_VERSION=25.0.5.1
+ARG ADOPTIUM_BUILD=2
 
 # Ghidra and REA pins come from the x-ghidra-toolchain and x-rea-toolchain
 # anchors in docker-compose.yml, shared with x86, snes and android. No defaults here:
@@ -41,7 +54,8 @@ RUN apt-get update && \
 # VASM: CPU=m68k SYNTAX=mot produces vasmm68k_mot; CPU=z80 SYNTAX=mot produces vasmz80_mot.
 RUN set -eux; \
     mkdir -p /tmp/vasm; \
-    curl -L -o /tmp/vasm.tar.gz "$VASM_URL"; \
+    curl -fsSL --retry 3 -o /tmp/vasm.tar.gz "${VASM_URL}"; \
+    echo "${VASM_SHA256}  /tmp/vasm.tar.gz" | sha256sum -c -; \
     tar -xzf /tmp/vasm.tar.gz -C /tmp/vasm --strip-components=1; \
     make -C /tmp/vasm CPU=m68k SYNTAX=mot; \
     cp /tmp/vasm/vasmm68k_mot /usr/local/bin/; \
@@ -52,7 +66,8 @@ RUN set -eux; \
 
 RUN set -eux; \
     mkdir -p /tmp/vlink; \
-    curl -L -o /tmp/vlink.tar.gz "$VLINK_URL"; \
+    curl -fsSL --retry 3 -o /tmp/vlink.tar.gz "${VLINK_URL}"; \
+    echo "${VLINK_SHA256}  /tmp/vlink.tar.gz" | sha256sum -c -; \
     tar -xzf /tmp/vlink.tar.gz -C /tmp/vlink --strip-components=1; \
     make -C /tmp/vlink; \
     cp /tmp/vlink/vlink /usr/local/bin/; \
