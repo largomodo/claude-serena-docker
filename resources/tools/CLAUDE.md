@@ -17,6 +17,7 @@ imported into every Claude Code session as ~/.claude/claude-env.md.
 | `68k.md` | vasm/vlink/mame/Ghidra/REA rows, GHIDRA_INSTALL_DIR and the `rea` MCP server for the 68k variant | Changing the 68k toolchain |
 | `c.md` | `clangd` row; base gcc/g++/make notes | Changing the c variant's notes |
 | `c-pico.md` | ARM/RISC-V toolchain, picotool, openocd, clangd rows | Changing the c-pico toolchain |
+| `c-kmod.md` | kmod/v4l-utils/alsa-utils/pciutils/clangd rows plus the `kmod-nodes` and `kmod-compdb` helpers for the c-kmod variant | Changing the c-kmod toolchain |
 | `gowin.md` | Yosys/nextpnr/Apicula/openFPGALoader rows | Changing the gowin toolchain |
 | `kicad.md` | kicad-cli/freeroute rows plus the kicad MCP server | Changing the kicad toolchain |
 | `arduino.md` | arduino-cli/avr-gcc/avrdude/simavr/clangd rows plus ARDUINO_DIRECTORIES_* variables for the arduino variant | Changing the arduino toolchain |
@@ -30,3 +31,4 @@ imported into every Claude Code session as ~/.claude/claude-env.md.
 | `kicad-notes.md` | Autoroute pipeline, MCP backend detail (read on demand) | Autorouting, scripting pcbnew, fixing a missing pcbnew module |
 | `arduino-notes.md` | FQBN/bootloader, serial, compile-database and simavr recipes (read on demand) | Uploading to a Nano, a sync error, an .ino sketch Serena does not index, running firmware without a board |
 | `android-notes.md` | Host adb server and relay, frida-server, mitmproxy, blutter, Unity and REA Android tool detail (read on demand; mirrors README android Troubleshooting) | Connecting a device, capturing traffic, running blutter or Cpp2IL |
+| `c-kmod-notes.md` | Kernel-module reload loop, `--kmod` rules and risks, host-only steps (PipeWire, per-device sysfs, recovery), compile-database recipe (read on demand; mirrors README `--kmod` and `--pci-device` and c-kmod Troubleshooting) | Loading or unloading a module, a busy module, missing device nodes after a reload, a failing module build |

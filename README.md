@@ -1,6 +1,6 @@
 # Claude Code & Serena Environment
 
-A containerized development environment integrating Anthropic's **Claude Code** CLI with the **Serena** autonomous coding agent, supporting 13 domain-specific variants.
+A containerized development environment integrating Anthropic's **Claude Code** CLI with the **Serena** autonomous coding agent, supporting 14 domain-specific variants.
 
 This project orchestrates an ephemeral runtime that provisions tool configuration, language servers, and authentication persistence automatically, eliminating environment drift between host and agent.
 
@@ -25,6 +25,7 @@ This project orchestrates an ephemeral runtime that provisions tool configuratio
 | `java`    | Java development            | Java → Python → Go → Rust → TS       | JDK 25, JDT-LS + Lombok, Maven          |
 | `c`       | C/C++ development           | C/C++ → Python → Go → Rust → TS      | clangd (apt, used by Serena)            |
 | `c-pico`  | Raspberry Pi Pico firmware  | C/C++ → Python → Go → Rust → TS      | Pico SDK, RISC-V toolchain, picotool, OpenOCD, clangd |
+| `c-kmod`  | Linux kernel module development | C/C++ → Python → Go → Rust → TS | clangd, kmod, v4l-utils, alsa-utils, pciutils; host kernel headers bind-mounted at launch; optional capture-card passthrough and module loading (`--pci-device`, `--kmod`) |
 | `x86`     | x86/DOS binary analysis     | Binary (com/exe/asm) — no Serena project | Ghidra 12.2, REA MCP server (DOS MZ/COM, PE, ELF), nasm, radare2, capstone |
 | `snes`    | SNES ROM analysis           | Binary (sfc/smc/asm) — no Serena project | Ghidra 12.2 + SNES loader, nasm, radare2 |
 | `68k`     | 68000/Neo Geo development   | Python → Go → Rust → TS (no asm LSP) | MAME, VASM, VLINK, Ghidra 12.2, REA MCP server (raw m68k images) |
@@ -60,7 +61,7 @@ If no token is provided, Claude Code will prompt for interactive authentication 
 ### 2. Build
 Build the image using the host's UID/GID context:
 ```bash
-# Build base image then all 13 variants
+# Build base image then all 14 variants
 ./build.sh [tag]
 
 # Build base image then a single variant
@@ -82,10 +83,35 @@ Build the image using the host's UID/GID context:
 ### 3. Launch
 Mount a local project directory to the container's workspace:
 ```bash
-./launch.sh [--raw-io] <variant> /path/to/your/project [tag]
+./launch.sh [--raw-io] [--kmod] [--pci-device <bdf>] <variant> /path/to/your/project [tag]
 ```
 
 `--raw-io` adds `CAP_SYS_RAWIO` to the container (`--cap-add SYS_RAWIO`) so tools can use `ioperm`/`iopl` and `inb`/`outb` on host I/O ports, for example uCON64 on a PCI/PCIe parallel card. It is named for the capability, not the device: `--parallel-port` would understate what `CAP_SYS_RAWIO` grants and imply `/dev/parport*` passthrough, which does not happen. It is off by default, applies to every variant, and is accepted in any position (`--` ends option parsing; a host path beginning with `-` needs it). It is a command-line flag only, with no `.env` or environment equivalent, because `launch.sh` sources `.env` and a switch there could stay on unnoticed. The capability sits in the bounding set only, so run the tool through `sudo` (`sudo ucon64 ...`); `codeuser` itself has no effective capability. Port I/O needs no `/dev` node, and Docker's default seccomp profile admits `ioperm`/`iopl` once `CAP_SYS_RAWIO` is present, so no seccomp, AppArmor or `--privileged` relaxation is added. It requires a rootful Docker daemon on the host and a host kernel without lockdown; `launch.sh` warns about either condition and still launches, because `DOCKER_HOST` may name a different machine than the one it inspects. **Security consequence:** anything in the container that can use `sudo`, including an agent, can then write host I/O ports and hang or compromise the host. Launch with the flag only for sessions that need it. The container receives `CLAUDE_ENV_RAW_IO=true|false`, set at launch only: it must not appear in a tool-sheet `## Environment` table, because `check-tools.sh` runs at build time, where it is unset, and would fail the build. The base tool sheet (`resources/tools/base.md`) deliberately omits the variable: its token cap leaves no room, so agents learn about the switch from this README and not from the sheet; do not add a bullet there. Capabilities are fixed at container creation, so enabling it later means relaunching.
+
+#### `--kmod` and `--pci-device` (c-kmod variant)
+
+The `c-kmod` variant builds an out-of-tree kernel module against the host's running kernel and, on request, loads it and tests it against real hardware. It was written for the [sc0710](https://github.com/Nakildias/sc0710) driver of an Elgato 4K60 Pro MK.2 capture card; the driver checkout is the project directory. Both options are accepted only with `c-kmod`, in any position, and only on the command line (never `.env`). They, the header mounts and the device lookups read the machine `launch.sh` runs on, so the Docker daemon must be local and rootful.
+
+```bash
+./launch.sh c-kmod ~/src/sc0710                                       # build only
+./launch.sh --pci-device 0000:01:00.0 c-kmod ~/src/sc0710             # build + capture from the card
+./launch.sh --kmod --pci-device 0000:01:00.0 c-kmod ~/src/sc0710      # build + load/unload + capture
+```
+
+- **Always (c-kmod):** `/lib/modules/$(uname -r)`, the header directory its `build` link resolves to and the common header directory are bind-mounted read-only, so the module builds against the running kernel and the image is not tied to one kernel ABI. A host without headers gets a warning at launch.
+- **`--pci-device <bdf>`** (one per launch; find the address with `lspci -D`) passes the V4L2 (`/dev/video*`) and ALSA (`/dev/snd/*`) nodes that belong to that PCI device, as they exist at launch. Nothing else is exposed: no webcam, no other sound card. `codeuser` reaches them through the `video` (44) and `audio` (29) groups, which match on Debian/Ubuntu hosts.
+- **`--kmod`** adds `CAP_SYS_MODULE` and `CAP_SYSLOG`, a writable bind of `/sys/module` and `--security-opt apparmor=unconfined` (Docker's AppArmor profile denies writes under `/sys` by path). With `--pci-device` it also adds cgroup rules for the V4L2 (81) and ALSA (116) character majors, so `kmod-nodes` can recreate the card's nodes after a reload. Use through `sudo`. The container is told through `CLAUDE_ENV_KMOD` and `CLAUDE_ENV_PCI_DEVICE`.
+
+**`--kmod` makes root in the container root on the host.** It can load any code into the host kernel, unload any idle host module, write any module's writable parameters and create a node for any V4L2 or ALSA device. Compared with `--privileged` the only difference is accident prevention: the rest of `/sys` (power state, the PCI device's `remove`/`reset`/`config`), `/proc/sysrq-trigger` and raw disks stay out of reach. Anything able to `sudo` in the container, an agent included, has these powers, which is why the flag is per-launch and announced at start. Before using it:
+
+- A faulty module hangs or panics the host and can corrupt memory. Save your work on the host first. An oops without a panic leaves the host running with a module that cannot be unloaded until reboot. Unless the host has a crash kernel loaded (`kdump-config status`), no dump is written; the evidence is `sudo dmesg` while the host still runs and `journalctl -k -b -1` afterwards (persistent journal). SysRq `s`, `u`, `b` is the keyboard way out of a hung desktop.
+- The sc0710 driver writes the card's EEPROM (EDID). A bug there, or a wrong `edid=` parameter, survives a reboot. Make the first load of a session the commit matching the driver installed on the host, not newer untested code.
+- An IOMMU limits the card's DMA to pages the driver mapped; it does not make a driver bug safe.
+- The driver's `make load` runs `dmesg -c`, clearing the host's kernel ring buffer including the trace of an earlier oops.
+- PipeWire/WirePlumber on the host holds the card's nodes open, so `rmmod` fails until it is stopped **on the host** (the container cannot do it): `systemctl --user stop pipewire.socket pipewire-pulse.socket wireplumber pipewire`, check that `cat /sys/module/sc0710/refcnt` reads 0, and start the same units again afterwards. This stops desktop audio for the duration.
+- A dev load uses none of the options the host keeps in `/etc/modprobe.d/sc0710.conf`; pass them with `make load LOAD_ARGS="..."`. A host reboot (or `sudo sc0710-cli --restart` on the host) brings back the installed driver.
+
+The reload loop inside the container is `make && make unload && make load && kmod-nodes`; `kmod-compdb` writes a `compile_commands.json` for clangd/Serena after the first `make`. Details are in `resources/tools/c-kmod-notes.md`, which mirrors this section and the `c-kmod:` Troubleshooting entries (edit both).
 
 On startup, the container:
 1. Pulls Claude Code configuration from GitHub
@@ -130,7 +156,7 @@ If no source files are detected, or you need a different language than the one a
 ```bash
 serena project create --language <lang> --index
 ```
-> **Note:** For java/c/c-pico/68k/arduino variants, if indexing fails with a timeout error on first use, run `serena project index` again — LSP servers require a warm-up period on first launch.
+> **Note:** For java/c/c-pico/c-kmod/68k/arduino variants, if indexing fails with a timeout error on first use, run `serena project index` again — LSP servers require a warm-up period on first launch.
 
 > **Note:** For the gowin variant, Serena detects Python helper/testbench scripts only. No Verilog LSP is available; use Gowin EDA or Yosys directly for HDL synthesis and simulation.
 
@@ -227,6 +253,28 @@ Diagnostics inside the container (the startup warnings from `launch.sh` cover th
 echo $(( (0x$(awk '/CapBnd/{print $2}' /proc/self/status) >> 17) & 1 ))
 sudo python3 -c 'import ctypes,os; l=ctypes.CDLL(None,use_errno=True); r=l.ioperm(0x3010,3,1); print(r, os.strerror(ctypes.get_errno()) if r else "ok")'
 ```
+
+**c-kmod: `make` fails (`libdw.so.1`, missing `/lib/modules/<release>/build`, `Invalid module format`)**
+- `gendwarfksyms: error while loading shared libraries: libdw.so.1` (`Error 127`): the kernel's prebuilt build tools need `libdw1t64`, which `Dockerfile.c-kmod` installs; in an older image run `sudo apt-get install libdw1t64`.
+- `No rule to make target` under `/lib/modules/<release>/build`, or the launch warning "no kernel headers": install `linux-headers-$(uname -r)` on the host and relaunch (or install the same package inside the container for that session).
+- `insmod: Invalid module format`: the module was built against other headers than the running kernel, typically after a host kernel update without a reboot or with a stale `build/`. Run `make clean && make`; the first word of `modinfo -F vermagic build/<module>.ko` must equal `uname -r`.
+- Mirrored in resources/tools/c-kmod-notes.md (edit both)
+
+**c-kmod: `rmmod` fails with "Module is in use"**
+- A host process holds one of the card's nodes; `fuser` inside the container only sees container processes, so its list is empty. Usually it is PipeWire/WirePlumber: stop it on the host with `systemctl --user stop pipewire.socket pipewire-pulse.socket wireplumber pipewire`, confirm `cat /sys/module/sc0710/refcnt` reads 0, and if it does not, `sudo fuser -v /dev/video0 /dev/snd/*` on the host names the holder (OBS, a browser, a portal camera session, the driver's own GUI). Start the units again afterwards.
+- The driver Makefile's hint to run `sc0710-cli --unload` only works on the host.
+- Mirrored in resources/tools/c-kmod-notes.md (edit both)
+
+**c-kmod: `insmod` / `dmesg` "Operation not permitted", or a sysfs write fails**
+- `echo $CLAUDE_ENV_KMOD` prints `false`: the container was launched without `--kmod`. Capabilities and mounts are fixed at creation; exit and relaunch with `./launch.sh --kmod --pci-device <bdf> c-kmod <path>`.
+- With `--kmod`, `Read-only file system` on a path outside `/sys/module` is intended: per-device attributes under `/sys/bus/pci/devices/<bdf>` (`hdr_tonemap`, V4L2 `dev_debug`) are written on the host with `sudo tee`. `Permission denied` on a module parameter means it is read-only (mode 0444); set it at load time with `make load LOAD_ARGS="..."`.
+- The launch warning "Docker daemon is rootless or userns-remapped" means the capability cannot reach the host kernel at all.
+- Mirrored in resources/tools/c-kmod-notes.md (edit both)
+
+**c-kmod: `/dev/video0` missing or unusable after a module reload**
+- Device nodes are passed once, at container start. After every `make load` run `kmod-nodes`: it deletes the container's V4L2/ALSA nodes and recreates them from sysfs (a reload can renumber them, and a stale node with a reused number would open another host device). It needs a `--kmod --pci-device` launch; without `--kmod` there is no reload and the nodes stay as launched.
+- `kmod-nodes` reporting no nodes means the driver did not bind or register: read `sudo dmesg`.
+- Mirrored in resources/tools/c-kmod-notes.md (edit both)
 
 **gowin: pragma protect / encrypted IP cores fail in OSS flow**
 The `fifo_hs.v` and other IP cores using `pragma protect` (encrypted IP) only work with the proprietary Gowin EDA (`gw_sh` or IDE). The OSS Yosys/Apicula flow cannot decrypt these cores. Use Gowin EDA for designs that require encrypted IP.
@@ -391,6 +439,8 @@ For contributors and maintainers — details on how the container works internal
 - `/opt/blutter/{bin,build,dartsdk,packages}` are symlinks into the persisted `~/.cache/blutter`, so Dart SDK builds survive `--rm` launches (android variant)
 - `/opt/gowin-eda/` — Gowin EDA installation (gowin variant)
 - `/opt/pico-sdk/` — Raspberry Pi Pico SDK (c-pico variant)
+- `/usr/local/bin/{kmod-nodes,kmod-compdb}` — helpers from `resources/snippets/c-kmod/`: recreate the capture card's device nodes after a module reload, and write clangd's compile database from kbuild's records (c-kmod variant)
+- `/lib/modules/<release>`, `/usr/src/linux-headers-*` — the host's kernel headers, bind-mounted read-only by `launch.sh` (c-kmod variant; not part of the image)
 - `/opt/arduino15/` — arduino-cli data dir with the pinned arduino:avr core (`$ARDUINO_DIRECTORIES_DATA`; arduino variant)
 - `/usr/local/share/claude-env/` — immutable config templates baked into image
 - `/usr/local/share/claude-env/tools/` — per-variant tool sheets, concatenated at build time into `claude-env.md`
@@ -443,7 +493,7 @@ Host reachability is asymmetric: Testcontainers/Dev Services talk to the daemon 
 
 ### Configuration
 
-- **Serena config templates**: `resources/config/serena_config.java.yml` (java, java-docker, java-angular; upstream JDT-LS settings), `serena_config.cpp.yml` (c, c-pico, arduino; clangd via `ls_path`), `serena_config.auto.yml` (every other variant). `init-workspace.sh` copies the variant's template to `~/.serena/serena_config.yml` on every launch, so template changes ship with the image
+- **Serena config templates**: `resources/config/serena_config.java.yml` (java, java-docker, java-angular; upstream JDT-LS settings), `serena_config.cpp.yml` (c, c-pico, c-kmod, arduino; clangd via `ls_path`), `serena_config.auto.yml` (every other variant). `init-workspace.sh` copies the variant's template to `~/.serena/serena_config.yml` on every launch, so template changes ship with the image
 - **Claude config**: Pulled from `github.com/largomodo/claude-config` (fork of `solatis/claude-config`)
 - **REA MCP server and skill** (x86, 68k, android): `init-workspace.sh` registers `rea mcp` with the image ENV variables named by `REA_MCP_ENV_VARS` in the variant case table (`GHIDRA_INSTALL_DIR` for x86 and 68k; android adds the four `REA_*` provider paths) and `REA_MCP_INPUT_SCHEMA_PROFILE=compact` (remove-then-add on every launch, like Serena) and copies REA's bundled `reverse-engineer-anything` skill from `/opt/rea` into `~/.claude/skills`, next to the claude-config skills. The skill is not added to claude-config: that repository must stay mergeable with upstream and the copy must track the REA version baked into the image, so it is refreshed per launch and left untracked in the checkout (`git pull --rebase` never touches it; claude-config's allowlist `.gitignore` shows it under `git status` until that repository ignores `skills/reverse-engineer-anything/` itself). See Troubleshooting "x86 / 68k: REA tools don't appear"
 - **Claude managed settings**: `resources/config/managed-settings.json` is copied to `/etc/claude-code/managed-settings.json` in the base image. Claude Code reads this path on every startup and it outranks user/project/local settings, so these defaults apply to every variant and every mounted project regardless of the persisted `~/.claude/settings.json`. Currently: Artifact tool disabled (`enableArtifact: false` plus a `permissions.deny` rule for `Artifact`), the built-in WebFetch tool denied (`permissions.deny` rule for `WebFetch`; page fetching goes through `trafilatura` from the cli-tools venv instead, so the session receives locally extracted page text rather than a summary produced by a second model), the claude.ai session link omitted from commits (`attribution.sessionUrl: false`), and the classic terminal renderer selected (`tui: default`; the fullscreen renderer captures the mouse, which breaks native text selection, and because managed settings win, `/tui fullscreen` inside a session does not stick). WebSearch is unaffected. Verify inside a session with `/status` (the `Setting sources` line names the managed file).
