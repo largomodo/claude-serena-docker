@@ -1,5 +1,5 @@
 # claude-env Serena config: cpp template.
-# Variants: c, c-pico, arduino. Keys match serena_config.auto.yml plus the
+# Variants: c, c-pico, c-kmod, arduino. Keys match serena_config.auto.yml plus the
 # C/C++ language-server path. 68k is not listed: it detects no C sources.
 #
 # init-workspace.sh copies this file to ~/.serena/serena_config.yml

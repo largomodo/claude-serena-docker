@@ -102,7 +102,9 @@ case "${VARIANT:-}" in
     # .ino-only sketch reports no source files and the compile-database
     # recipe in arduino-notes.md is the manual step. (ref: DL-009 in
     # plan-arduino-nano.md)
-    c|c-pico|arduino)
+    # c-kmod indexes a kernel module's sources; clangd needs the compile
+    # database kmod-compdb writes after the first `make` (c-kmod-notes.md).
+    c|c-pico|arduino|c-kmod)
         # clangd is baked (apt) and referenced by ls_path, so 2 attempts cover indexing alone.
         LANG_GLOBS=(
             "cpp:*.c"

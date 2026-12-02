@@ -1,0 +1,70 @@
+# Linux kernel module variant: build an out-of-tree module against the host's
+# kernel, and (with launch.sh --kmod) load it and test it against real
+# hardware. Written for the sc0710 capture-card driver; named for the task
+# because nothing here is specific to that card.
+#
+# Key decisions (ref: plan-elgato-dev.md):
+# - Separate variant, not an extension of `c`: launch.sh grants mounts per
+#   variant, and plain `c` must stay free of host kernel mounts.
+# - No linux-headers-* package: launch.sh bind-mounts the host's
+#   /lib/modules/<release> and header directories read-only. A baked copy
+#   would tie the image to one kernel ABI and go stale on every host kernel
+#   update. The host and this image share an Ubuntu release, so the headers'
+#   prebuilt kbuild host tools (objtool, modpost, gendwarfksyms) run here.
+# - libdw1t64 is the one library those tools need that the base image lacks:
+#   without it gendwarfksyms (run for every object with an EXPORT_SYMBOL under
+#   CONFIG_GENDWARFKSYMS) dies with "libdw.so.1 ... Error 127".
+# - Not installed: dwarves (the headers ship no vmlinux, so kbuild skips BTF
+#   and pahole is never run), sparse (0.6.4 fails this kernel's
+#   scripts/checker-valid.sh and pulls in a second compiler, gcc-14), bear
+#   (kmod-compdb uses kbuild's own compile-database generator).
+ARG BASE_TAG=latest
+FROM claude-env-base:${BASE_TAG}
+
+USER root
+
+# kmod: insmod/rmmod/modprobe/modinfo/lsmod. v4l-utils: v4l2-ctl and
+# v4l2-compliance. alsa-utils: arecord. pciutils: lspci. psmisc: fuser, which
+# the sc0710 Makefile's unload target calls. clangd is Serena's C/C++ language
+# server, referenced by ls_path in serena_config.cpp.yml; apt tracks the
+# Ubuntu clangd (21.x), chosen for determinism and check-tools.sh visibility.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    clangd \
+    kmod \
+    v4l-utils \
+    alsa-utils \
+    pciutils \
+    psmisc \
+    libdw1t64 \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+
+# Capture nodes are root:video (V4L2) and root:audio (ALSA) with mode 660, on
+# the host and when kmod-nodes recreates them. On the USER_UID=1000 branch of
+# Dockerfile.base codeuser inherits both groups from the renamed ubuntu user;
+# on the other branch useradd grants none, so this line is load-bearing there.
+RUN usermod -aG video,audio codeuser
+
+COPY resources/config/serena_config.cpp.yml /usr/local/share/claude-env/serena_config.yml
+RUN chown codeuser:codeuser /usr/local/share/claude-env/serena_config.yml
+
+COPY resources/snippets/c-kmod/kmod-nodes.sh /usr/local/bin/kmod-nodes
+COPY resources/snippets/c-kmod/kmod-compdb.sh /usr/local/bin/kmod-compdb
+RUN chmod +x /usr/local/bin/kmod-nodes /usr/local/bin/kmod-compdb
+
+# Tool sheet + notes: concatenated with base.md and verified by check-tools.sh.
+COPY --chown=codeuser:codeuser resources/tools/c-kmod.md /usr/local/share/claude-env/tools/c-kmod.md
+COPY --chown=codeuser:codeuser resources/tools/c-kmod-notes.md /usr/local/share/claude-env/tools/c-kmod-notes.md
+
+USER codeuser
+
+ENV VARIANT=c-kmod
+
+# The sheet is imported into every agent session via ~/.claude/claude-env.md;
+# the check keeps it honest. Must stay the last RUN, after USER codeuser and
+# after every ENV line, so the check sees VARIANT.
+RUN cat /usr/local/share/claude-env/tools/base.md /usr/local/share/claude-env/tools/c-kmod.md > /usr/local/share/claude-env/claude-env.md && \
+    check-tools.sh /usr/local/share/claude-env/claude-env.md
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD claude --version && python --version || exit 1

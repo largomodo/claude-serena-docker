@@ -93,6 +93,18 @@ services:
         BASE_TAG: ${BASE_TAG:-latest}
     image: claude-env-c-pico:${BASE_TAG:-latest}
 
+  # No pins: every tool is an apt package, and the kernel headers come from the
+  # host at launch (launch.sh enable_kernel_headers), not from the image.
+  c-kmod:
+    build:
+      context: .
+      dockerfile: Dockerfile.c-kmod
+      args:
+        USER_UID: ${USER_UID:-1000}
+        USER_GID: ${USER_GID:-1000}
+        BASE_TAG: ${BASE_TAG:-latest}
+    image: claude-env-c-kmod:${BASE_TAG:-latest}
+
   x86:
     build:
       context: .
