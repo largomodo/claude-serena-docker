@@ -25,5 +25,4 @@
 
 - `PICO_TOOLCHAIN_PATH` is intentionally unset; setting it breaks ARM builds.
 - Serial devices appear as /dev/ttyACM* only if connected before launch.
-- The RISC-V compiler is `riscv32-pico-elf-gcc` (not `riscv32-unknown-elf-gcc`); `PICO_RISCV_TOOLCHAIN_PATH` points at the toolchain root and the Pico SDK finds the compiler by its `riscv32-pico-elf` prefix.
-- Presence on PATH is what the build verifies; it does not guarantee a listed tool succeeds for every invocation.
+- The RISC-V compiler prefix is `riscv32-pico-elf`, not `riscv32-unknown-elf`; the Pico SDK finds it by that prefix.

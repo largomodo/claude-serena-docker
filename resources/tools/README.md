@@ -53,6 +53,14 @@ python3 -c "import tiktoken,sys; print(len(tiktoken.get_encoding('cl100k_base').
 Tokens, not words: backticked tables run roughly 1.8-2.2 tokens per word,
 so a word-count cap cannot enforce this budget.
 
+`check-tools.sh` enforces the caps: after the tools and variables pass it
+counts every sheet it was given (800 for `claude-env.md`, 400 for any
+other sheet) plus the staged `<VARIANT>.md`, and fails the build on an
+overrun. The base build covers `base.md`; each variant build covers its
+own sheet and the concat. The `cl100k_base` encoding file is baked by
+`Dockerfile.base` under `/usr/local/share/claude-env/tiktoken`, so the
+count needs no network. The command above is for measuring while editing.
+
 ## Design decisions
 
 Ownership split: claude-env owns sheet content, claude-config owns only

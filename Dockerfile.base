@@ -192,8 +192,15 @@ ENV PATH="/home/codeuser/serena/.venv/bin:${PATH}"
 ENV SERENA_HOME="/home/codeuser/.serena"
 ENV PYTHONUNBUFFERED=1
 
+# check-tools.sh counts sheet tokens with tiktoken (Serena's venv), which
+# downloads the cl100k_base encoding on first use. Baking it here keeps the
+# variant builds and the runtime diagnostic from needing that download.
+RUN TIKTOKEN_CACHE_DIR=/usr/local/share/claude-env/tiktoken \
+    python3 -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+
 # The sheet is imported into every agent session via ~/.claude/claude-env.md;
-# this check fails the build when the sheet and the image disagree. Must
+# this check fails the build when the sheet and the image disagree, or when
+# the sheet exceeds its token budget. Must
 # stay the last RUN, after USER codeuser and after every ENV line, so the
 # check runs as the runtime user and sees SERENA_HOME.
 RUN check-tools.sh /usr/local/share/claude-env/tools/base.md

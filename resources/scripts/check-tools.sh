@@ -32,6 +32,17 @@
 # non-empty (`[ -n "${!name:-}" ]`) -- a set-but-empty variable behaves like
 # unset for every consumer the sheets name.
 #
+# Token budget: after the tools and variables pass, every sheet given on
+# the command line is counted with tiktoken's cl100k_base encoding and
+# must fit its cap: 800 tokens for a file named claude-env.md (the
+# base+variant concat), 400 for any other sheet. When VARIANT is set and
+# its staged sheet exists, that sheet is counted against 400 as well, so
+# a variant build checks all three caps (base.md is counted by the base
+# build). The sheets cost context in every session, so an overrun fails
+# the build like a phantom tool does. The encoding file is baked by
+# Dockerfile.base into TOKEN_CACHE_DIR; tiktoken would otherwise download
+# it on first use, which fails offline.
+#
 # No skip flag: the sheet is imported into every agent session, so
 # a tool it names must exist; the fix is always a one-line edit to the sheet
 # or the Dockerfile, never a build override.
@@ -45,6 +56,12 @@ if [ "$#" -eq 0 ]; then
     echo "usage: check-tools.sh <sheet.md> [<sheet.md>...]" >&2
     exit 1
 fi
+
+STAGED_TOOLS_DIR="/usr/local/share/claude-env/tools"
+TOKEN_CACHE_DIR="/usr/local/share/claude-env/tiktoken"
+SERENA_PYTHON="/home/codeuser/serena/.venv/bin/python3"
+SHEET_TOKEN_CAP=400
+CONCAT_TOKEN_CAP=800
 
 missing_binaries=()
 missing_vars=()
@@ -197,6 +214,53 @@ check_sheet() {
     close_section
 }
 
+check_token_budget() {
+    # Counts each sheet in "$@" and fails when one exceeds its cap. Prints
+    # the per-sheet counts on success. tiktoken ships in Serena's venv; a
+    # variant may put another python3 first on PATH, so that interpreter
+    # is preferred when present.
+    local python="python3" budget_sheets=("$@") variant_sheet
+    [ -x "$SERENA_PYTHON" ] && python="$SERENA_PYTHON"
+    variant_sheet="$STAGED_TOOLS_DIR/${VARIANT:-}.md"
+    if [ -n "${VARIANT:-}" ] && [ -f "$variant_sheet" ]; then
+        budget_sheets+=("$variant_sheet")
+    fi
+    TIKTOKEN_CACHE_DIR="$TOKEN_CACHE_DIR" "$python" - \
+        "$SHEET_TOKEN_CAP" "$CONCAT_TOKEN_CAP" "${budget_sheets[@]}" <<'PY'
+import os
+import sys
+
+try:
+    import tiktoken
+    encoding = tiktoken.get_encoding("cl100k_base")
+except Exception as exc:  # no tiktoken, or no cached encoding and no network
+    print(f"error: claude-env tool sheet token count unavailable: {exc}", file=sys.stderr)
+    print("  check-tools.sh counts sheets with tiktoken cl100k_base from Serena's", file=sys.stderr)
+    print("  venv; the encoding is baked by Dockerfile.base.", file=sys.stderr)
+    sys.exit(1)
+
+sheet_cap, concat_cap = int(sys.argv[1]), int(sys.argv[2])
+over = []
+counts = []
+for path in dict.fromkeys(sys.argv[3:]):
+    with open(path, encoding="utf-8") as handle:
+        tokens = len(encoding.encode(handle.read()))
+    cap = concat_cap if os.path.basename(path) == "claude-env.md" else sheet_cap
+    counts.append(f"{os.path.basename(path)} {tokens}/{cap}")
+    if tokens > cap:
+        over.append(f"  over budget: {path} is {tokens} tokens, cap {cap}")
+
+if over:
+    print("error: claude-env tool sheet over its token budget", file=sys.stderr)
+    print("\n".join(over), file=sys.stderr)
+    print("  The sheet is imported into every agent session. Shorten it, or", file=sys.stderr)
+    print("  move workflow detail to resources/tools/<variant>-notes.md.", file=sys.stderr)
+    sys.exit(1)
+
+print("check-tools: token budget ok (" + ", ".join(counts) + ")")
+PY
+}
+
 for sheet in "$@"; do
     check_sheet "$sheet"
 done
@@ -247,5 +311,7 @@ if [ "${#missing_binaries[@]}" -gt 0 ] || [ "${#missing_vars[@]}" -gt 0 ]; then
     echo "  must never name an absent tool." >&2
     exit 1
 fi
+
+check_token_budget "$@"
 
 echo "check-tools: ${checked_tools} binaries and ${checked_vars} variables verified"
