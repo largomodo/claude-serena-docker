@@ -33,7 +33,7 @@ This project orchestrates an ephemeral runtime that provisions tool configuratio
 | `java-docker` | Java development + container workflows | Java → Python → Go → Rust → TS | JDK 25, JDT-LS + Lombok, Maven, Docker Engine, docker compose, rootless DinD |
 | `java-angular` | Fullstack Java + Angular | Java → Angular → TS → Python (polyglot: all detected are indexed) | JDK 25, JDT-LS + Lombok, Maven, Angular CLI (variant-local Node 24 at /opt/node) |
 | `gowin`   | Gowin FPGA development      | Python (no Verilog LSP)              | Gowin EDA, Yosys, nextpnr, Apicula, openFPGALoader, iVerilog, Verilator, GHDL |
-| `kicad`   | KiCad PCB/EDA design        | Python (no KiCad LSP)                | KiCad 9, KiCAD-MCP-Server (headless SWIG backend) |
+| `kicad`   | KiCad PCB/EDA design        | Python (no KiCad LSP)                | KiCad 9, KiCAD-MCP-Server (headless SWIG backend), freerouting, on-demand 3D models (`kicad-3dmodels`) |
 | `arduino` | Arduino Nano / AVR firmware | C/C++ → Python → Go → Rust → TS (.ino not detected) | arduino-cli 1.2.2 + arduino:avr 1.8.8 core, gcc-avr, avr-libc, avrdude, simavr, minicom, clangd |
 | `android` | Android app reverse engineering | Binary (apk/aab/dex/so) — no Serena project | Ghidra 12.2, REA MCP server (JADX, Apktool, adb, Frida, mitmdump providers), JADX, Apktool, SDK build-tools, Frida, mitmproxy, blutter, hermes-dec, Cpp2IL, Il2CppDumper |
 
@@ -175,6 +175,8 @@ What is persisted:
 - **npm cache** (`~/.npm/`) — downloaded packages (java-angular variant), makes `npm ci` after the first fast and network-independent
 - **Arduino sketchbook** (`~/Arduino/`) — libraries from `arduino-cli lib install` (arduino variant)
 - **blutter cache** (`~/.cache/blutter`) — Dart SDK builds per target Dart version (android variant), multi-GB; delete `.claudeproject/blutter` to reclaim
+- **KiCad 3D models** (`/usr/share/kicad/3dmodels`) — kicad variant; models fetched by `kicad-3dmodels`; delete `.claudeproject/kicad-3dmodels` to reclaim
+- **KiCad MCP data** (`~/.local/share/kicad-mcp`) — kicad variant; JLCPCB parts database (download about 436 MB; converted `jlcpcb_parts.db` measures 436 MB, 607,566 parts), never baked; delete `.claudeproject/kicad-mcp` to reclaim or force a fresh catalog
 - **Docker image storage** (`~/.local/share/docker/`) — inner Docker daemon's data-root (java-docker variant only); persisted so Testcontainers/Dev Services image pulls (postgres, kafka, ryuk, etc.) survive a relaunch, unlike image-dev's ephemeral inner storage
 - **Shell history** (`~/.bash_history`)
 - **Claude Code credentials** (`~/.claude.json`) — API tokens and onboarding state
@@ -255,7 +257,7 @@ sudo python3 -c 'import ctypes,os; l=ctypes.CDLL(None,use_errno=True); r=l.ioper
 ```
 
 **c-kmod: `make` fails (`libdw.so.1`, missing `/lib/modules/<release>/build`, `Invalid module format`)**
-- `gendwarfksyms: error while loading shared libraries: libdw.so.1` (`Error 127`): the kernel's prebuilt build tools need `libdw1t64`, which `Dockerfile.c-kmod` installs; in an older image run `sudo apt-get install libdw1t64`.
+- `gendwarfksyms: error while loading shared libraries: libdw.so.1` (`Error 127`): the kernel's prebuilt build tools need `libdw1t64`, which `Dockerfile.c-kmod` installs; in an older image run `sudo apt-get update && sudo apt-get install libdw1t64`.
 - `No rule to make target` under `/lib/modules/<release>/build`, or the launch warning "no kernel headers": install `linux-headers-$(uname -r)` on the host and relaunch (or install the same package inside the container for that session).
 - `insmod: Invalid module format`: the module was built against other headers than the running kernel, typically after a host kernel update without a reboot or with a stale `build/`. Run `make clean && make`; the first word of `modinfo -F vermagic build/<module>.ko` must equal `uname -r`.
 - Mirrored in resources/tools/c-kmod-notes.md (edit both)
@@ -312,8 +314,34 @@ The MCP's Python backend imports `pcbnew` from the system `kicad` package (`/usr
 claude mcp add kicad \
   -e KICAD_PYTHON=/opt/kicad-mcp/.venv/bin/python \
   -e KICAD_BACKEND=swig \
+  -e FREEROUTING_JAR=/opt/freerouting/freerouting.jar \
   -- node /opt/kicad-mcp/dist/index.js
 ```
+
+**kicad: libraries**
+The global `sym-lib-table` and `fp-lib-table` are the stock KiCad templates, baked into `~/.config/kicad/<major.minor>/`. kicad-cli writes `fp-lib-table` on first run but never `sym-lib-table`, and `~/.config` is not bind-mounted, so both tables are baked; the directory name follows `kicad-cli version`, so a KiCad upgrade keeps them where KiCad reads them. A project-local footprint library needs a project `fp-lib-table` with `${KIPRJMOD}` URIs.
+Mirrored in resources/tools/kicad-notes.md (edit both)
+
+**kicad: renders and 3D models**
+`kicad-cli pcb render` draws a bare board until `kicad-3dmodels <board>` has fetched the models. Models persist in `.claudeproject/kicad-3dmodels`. Run it explicitly before a render: no kicad-cli wrapper and no launch-time fetch calls it, because the 361 MB download is needed only by boards with missing stock models and a launch cannot know which board will be rendered. kicad-packages3d is 4.77 GB installed and a baked subset (about 1.1 GB) still misses the next board's connector, so the helper extracts only the files a board references (kilobytes) into `/usr/share/kicad/3dmodels`, persisted per project. The first fetch needs network, downloads the `.deb` into `/tmp` and runs `sudo apt-get update` when no apt lists exist. `${KIPRJMOD}` and absolute references are skipped as project-local; `${KISYS3DMOD}` and `.wrl` references from older boards count as stock. A model the helper lists as 'unresolved (not in kicad-packages3d <version>)' is absent from the kicad-packages3d version apt serves (renamed or dropped upstream between footprint and package versions): that part renders bare; the fix is a project-local model referenced through `${KIPRJMOD}`.
+Mirrored in resources/tools/kicad-notes.md (edit both)
+
+**kicad: JLCPCB parts database**
+Empty until the MCP tool `download_jlcpcb_database` runs (download about 436 MB; converted `jlcpcb_parts.db` measures 436 MB, 607,566 parts). It lives in `~/.local/share/kicad-mcp/jlcpcb_parts.db`, bind-mounted per project from `.claudeproject/kicad-mcp`. It is never baked and no start-up job refreshes it: stock figures are as of the catalog date, so a copy frozen at build time would present old stock as live, which misleads purchasing. Freshness is the agent's check: run `get_jlcpcb_database_stats` first and refresh with `force=true` when the catalog is older than a week. Web search is the fallback when the database is absent.
+Mirrored in resources/tools/kicad-notes.md (edit both)
+
+**kicad: autorouting details**
+`kicad-autoroute` exports `.dsn`, routes it with `freeroute` into `.ses`, imports the result into a `-routed.kicad_pcb` copy and never modifies the original; all three files land beside the input. For a single stage, call `kicad_specctra.py export`/`import` directly with the MCP venv interpreter (`/opt/kicad-mcp/.venv/bin/python`). freerouting needs Java 25 and `-Djava.awt.headless=true` (the `freeroute` wrapper sets this); `FREEROUTING_JAR` overrides the jar path and is part of the MCP registration above. Rules (clearance, track, via) come from the `.kicad_pro` beside the board, so set them first. Zones are not refilled; refill in pcbnew afterwards.
+Mirrored in resources/tools/kicad-notes.md (edit both)
+
+**kicad: kicad-cli specifics**
+kicad-cli has no 'update PCB from schematic'; the MCP `sync_schematic_to_board` and `create_board_from_schematic` tools do it and copy custom fields such as LCSC. Gerber layer names are `F.Silkscreen`/`B.Silkscreen`. `--use-drill-file-origin` is a bare flag.
+Mirrored in resources/tools/kicad-notes.md (edit both)
+
+**kicad: pcbnew scripting**
+Run scripts with `/opt/kicad-mcp/.venv/bin/python`. Filter the 'Adding duplicate image handler' and 'swig/python detected a memory leak' lines with `grep -v`.
+After `BOARD.Remove(item)`, a later `pcbnew.LoadBoard()` in the same process returns an unusable object (no attribute Zones, not iterable, or exit 139); use `BOARD.RemoveNative(item)` or remove in a separate process. Edit existing objects in place where possible (SetStart, SetEnd, Outline().SetPoint).
+Mirrored in resources/tools/kicad-notes.md (edit both)
 
 **x86 / 68k / android: REA tools don't appear in Claude Code**
 `init-workspace.sh` registers the `rea` MCP server on every launch (remove-then-add, so a changed env block converges after an image upgrade) and copies REA's bundled `reverse-engineer-anything` skill from `/opt/rea` into `~/.claude/skills`, next to the claude-config skills. The copy is untracked in that checkout (claude-config's allowlist `.gitignore` negates `skills/**`, and a `.gitignore` negation outranks `.git/info/exclude`, so only a `skills/reverse-engineer-anything/` line in claude-config's own `.gitignore` would hide it from `git status`); `git pull --rebase` only touches tracked paths and never conflicts with it. If `/mcp` shows `rea` as failed, re-register manually:
@@ -427,6 +455,8 @@ For contributors and maintainers — details on how the container works internal
 - `/opt/jdtls/` — Eclipse JDT Language Server installation (java, java-docker and java-angular variants)
 - `/opt/lombok/lombok.jar` — Lombok agent that JDT-LS loads (java, java-docker and java-angular variants)
 - `/opt/java/openjdk/` - JDK installation (`$JAVA_HOME`; java, java-docker, java-angular, x86, snes, 68k, kicad and android variants), installed by `resources/snippets/shared/install-jdk.sh`
+- `/usr/share/kicad/3dmodels` — stock 3D models extracted on demand by `/usr/local/bin/kicad-3dmodels`, codeuser-owned, bind-mounted from `.claudeproject/kicad-3dmodels` (kicad variant)
+- `~/.config/kicad/<major.minor>/` — stock `sym-lib-table` and `fp-lib-table` baked from `/usr/share/kicad/template` at build, named after the installed KiCad (kicad variant)
 - `/opt/node/` — variant-local Node 24 LTS, root-owned, PATH-shadows the base image's apt Node (java-angular for the Angular CLI; x86, 68k and android for REA; all four installed by `resources/snippets/shared/install-node.sh`)
 - `/opt/ghidra/` — Ghidra installation (`$GHIDRA_INSTALL_DIR` in x86, 68k and android; x86, snes, 68k and android variants), installed by `resources/snippets/shared/install-ghidra.sh` from the `x-ghidra-toolchain` pins in docker-compose.yml
 - `/opt/rea/` — REA (npm `rea-agents`, pinned by `x-rea-toolchain`) MCP server and CLI, root-owned so `rea update` cannot drift from the pin; `/usr/local/bin/rea` is a wrapper that runs it on `/opt/node` (x86, 68k, android variants)
@@ -485,7 +515,7 @@ Host reachability is asymmetric: Testcontainers/Dev Services talk to the daemon 
 
 ### Persistence Implementation
 
-`launch.sh` pre-creates `.claudeproject/.claude`, `.claudeproject/.serena` on the host and bind-mounts them to their `~/` counterparts, so changes inside the container persist directly to the host. `.m2` is mounted for the java, java-docker and java-angular variants, and `.claudeproject/Arduino` bind-mounts to `~/Arduino` for the arduino variant. java-docker additionally bind-mounts `.claudeproject/docker` to the inner Docker daemon's data-root (`~/.local/share/docker`), so pulled images persist across relaunches instead of being discarded like image-dev's ephemeral inner storage.
+`launch.sh` pre-creates `.claudeproject/.claude`, `.claudeproject/.serena` on the host and bind-mounts them to their `~/` counterparts, so changes inside the container persist directly to the host. `.m2` is mounted for the java, java-docker and java-angular variants, and `.claudeproject/Arduino` bind-mounts to `~/Arduino` for the arduino variant. java-docker additionally bind-mounts `.claudeproject/docker` to the inner Docker daemon's data-root (`~/.local/share/docker`), so pulled images persist across relaunches instead of being discarded like image-dev's ephemeral inner storage. The kicad variant bind-mounts `.claudeproject/kicad-3dmodels` to `/usr/share/kicad/3dmodels` and `.claudeproject/kicad-mcp` to `~/.local/share/kicad-mcp`.
 
 `.claude.json` uses two-mode persistence:
 - **Consecutive launch:** `launch.sh` detects `"hasCompletedOnboarding": true` in `.claudeproject/.claude.json` and bind-mounts it to `~/.claude.json`. `launch.sh` makes this first-vs-consecutive decision once and passes it to the container as `CLAUDE_JSON_MOUNTED`, which `init-workspace.sh` uses instead of inspecting the file itself.
@@ -505,7 +535,7 @@ Host reachability is asymmetric: Testcontainers/Dev Services talk to the daemon 
 Tools are split into three tiers based on image size constraints (target: <5GB) and usage frequency.
 
 **Tier 1 — System utilities (baked in via apt in Dockerfile.base):**
-poppler-utils (needed for programmatic text extraction via pdftotext/grep; Claude Code's native PDF reading is visual-only), pandoc, sqlite3, graphviz, tesseract-ocr, shellcheck, ripgrep, fd-find, tree, unzip/zip/xz-utils, file, less, man-db, postgresql-client, imagemagick, ffmpeg, net-tools, dnsutils, iputils-ping, traceroute, strace, htop, ncdu. Note: `build-essential` in the base apt layer already provides gcc, g++, make — do not add them here.
+poppler-utils (needed for programmatic text extraction via pdftotext/grep; Claude Code's native PDF reading is visual-only), pandoc, sqlite3, graphviz, tesseract-ocr, shellcheck, ripgrep, fd-find, tree, unzip/zip/xz-utils, file, less, man-db, postgresql-client, imagemagick, librsvg2-bin (rsvg-convert is the SVG delegate magick calls; `dot -Tsvg` output is unreadable without it), ffmpeg, net-tools, dnsutils, iputils-ping, traceroute, strace, htop, ncdu. Note: `build-essential` in the base apt layer already provides gcc, g++, make — do not add them here.
 
 **Tier 2 — Python CLI tools (baked in via uv, `/opt/cli-tools/.venv`):**
 httpie (`http`), yq, csvkit, litecli, pgcli, trafilatura (`trafilatura -u <url> --markdown`; replaces the denied WebFetch tool). Installed unpinned so every build takes the latest release. Its default user agent is rewritten at every base build to the current Chrome stable major by `resources/scripts/trafilatura-ua.sh`, because publishers such as spiegel.de answer 403 to trafilatura's own UA and to stale browser UAs. trafilatura only honours `USER_AGENTS` from a non-default config, so the script edits one line of the installed package (`DEFAULT_HEADERS["User-Agent"]`, stable since v1.12.0) and verifies the effective header by importing the module; if upstream moves that line the base build fails with instructions, and `TRAFILATURA_UA_PATCH=skip ./build.sh` builds without the patch. `build.sh` passes an epoch build-arg so the layer never comes from cache. `resources/scripts/web-fetch.sh` (installed to `/usr/local/bin`) is the front end the web-fetch skill calls: one invocation tries the live fetch, then curl with the same Chrome UA, then the newest Internet Archive snapshot, and reports on stderr which stage produced the markdown and the snapshot date, because trafilatura's own `--archived` succeeds silently behind an ERROR line and never says which snapshot it used. Cloudflare JavaScript challenges are recognised by signature and go straight to the archive, since no user agent passes them.

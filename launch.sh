@@ -202,6 +202,26 @@ enable_blutter_cache() {
     VARIANT_MOUNTS+=(-v "$PERSIST_DIR/blutter:/home/codeuser/.cache/blutter")
 }
 
+# Models fetched by kicad-3dmodels persist so a --rm relaunch does not repeat the
+# 361 MB download; they are not baked because the full package is 4.77 GB.
+# The directory is created on the host first so docker does not create it
+# root-owned.
+enable_kicad_3dmodels() {
+    mkdir -p "$PERSIST_DIR/kicad-3dmodels"
+    VARIANT_MOUNTS+=(-v "$PERSIST_DIR/kicad-3dmodels:/usr/share/kicad/3dmodels")
+}
+
+# The JLCPCB parts database (download about 436 MB) persists per project and
+# survives a --rm relaunch, like .m2: it is never baked because a copy frozen
+# at build time would present old stock as live.
+# The directory is created on the host first so docker does not create it
+# root-owned; the target's parent is pre-created as codeuser in Dockerfile.kicad
+# so the MCP can write the database.
+enable_kicad_mcp_data() {
+    mkdir -p "$PERSIST_DIR/kicad-mcp"
+    VARIANT_MOUNTS+=(-v "$PERSIST_DIR/kicad-mcp:/home/codeuser/.local/share/kicad-mcp")
+}
+
 # Pre-created (unlike image-dev's ephemeral storage) so Testcontainers/Dev Services image pulls
 # survive a relaunch, and to avoid a subuid-ownership race where the in-container rootless
 # dockerd's first mkdir/chown into the data-root would otherwise be denied.
@@ -501,7 +521,12 @@ case "$VARIANT" in
         esac
         enable_kernel_headers
         ;;
-    c|x86|snes|68k|kicad)
+    c|x86|snes|68k)
+        ;;
+    # Persist fetched 3D models and the MCP's JLCPCB parts database.
+    kicad)
+        enable_kicad_3dmodels
+        enable_kicad_mcp_data
         ;;
     *)
         echo "Error: unknown variant '$VARIANT'" >&2

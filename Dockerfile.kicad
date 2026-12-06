@@ -38,6 +38,26 @@
 #            by default (a runtime-created log dir, never populated). FREEROUTING_JAR env
 #            redirects it to the baked /opt copy -- the MCP's own override, avoiding any
 #            write into a home dir that a runtime volume mount could shadow.
+# ref:KI-009 kicad-cli creates fp-lib-table on first run but never sym-lib-table, so stock
+#            symbols fail ERC. Both stock templates are installed into
+#            ~/.config/kicad/<major.minor>/ (parsed from kicad-cli version) at build;
+#            ~/.config is not bind-mounted, so they are present on every launch.
+#            Deriving the directory from the version keeps the tables where KiCad reads
+#            them after a KiCad bump.
+# ref:KI-010 3D models are not baked (kicad-packages3d is 4.77 GB installed). kicad-3dmodels
+#            extracts the files a board references into /usr/share/kicad/3dmodels, which
+#            KiCad resolves ${KICAD9_3DMODEL_DIR} to by default and launch.sh bind-mounts
+#            from .claudeproject/kicad-3dmodels. The directory is codeuser-owned so the
+#            helper writes without sudo.
+#            Not baked: the full package breaks the under-5 GB image target and a baked
+#            subset (about 1.1 GB) still misses the next board's connector. The agent
+#            runs the helper explicitly: a kicad-cli wrapper would hide a 361 MB download
+#            inside an export command, and a launch-time fetch cannot know the board.
+# ref:KI-011 The MCP keeps jlcpcb_parts.db in ~/.local/share/kicad-mcp; launch.sh bind-mounts
+#            it from .claudeproject/kicad-mcp. It is pre-created as codeuser because Docker
+#            would create missing mount parents root-owned.
+#            Not baked: stock figures are as of the catalog date, so a frozen copy would
+#            present old stock as live. Freshness is the agent's check (kicad-notes.md).
 
 ARG BASE_TAG=latest
 FROM claude-env-base:${BASE_TAG}
@@ -142,9 +162,16 @@ RUN set -eux; \
 COPY resources/scripts/kicad_specctra.py /usr/local/lib/kicad-tools/kicad_specctra.py
 COPY resources/scripts/freeroute.sh /usr/local/bin/freeroute
 COPY resources/scripts/kicad-autoroute.sh /usr/local/bin/kicad-autoroute
-RUN chmod +x /usr/local/bin/freeroute /usr/local/bin/kicad-autoroute; \
+COPY resources/scripts/kicad-3dmodels.sh /usr/local/bin/kicad-3dmodels
+RUN chmod +x /usr/local/bin/freeroute /usr/local/bin/kicad-autoroute /usr/local/bin/kicad-3dmodels; \
     chmod a+rX /usr/local/lib/kicad-tools/kicad_specctra.py
 # --- end autorouting toolchain ------------------------------------------------
+
+# Mount target and write target of kicad-3dmodels, owned by codeuser. (ref: KI-010)
+# Docker creates a missing mount target root-owned, so both mount targets (this one and
+# ~/.local/share/kicad-mcp below) are created as codeuser, as Dockerfile.android and
+# Dockerfile.java-docker do for theirs.
+RUN mkdir -p /usr/share/kicad/3dmodels && chown codeuser:codeuser /usr/share/kicad/3dmodels
 
 # No Serena-supported LSP for KiCad files (.kicad_pcb/.kicad_sch are s-expressions);
 # auto config provides a Python LSP for helper/automation scripts. (mirrors gowin)
@@ -156,6 +183,23 @@ COPY --chown=codeuser:codeuser resources/tools/kicad.md /usr/local/share/claude-
 COPY --chown=codeuser:codeuser resources/tools/kicad-notes.md /usr/local/share/claude-env/tools/kicad-notes.md
 
 USER codeuser
+
+# Stock library tables into the config dir named after the installed KiCad, and the
+# MCP data dir as codeuser. (ref: KI-009, KI-011)
+# The asserts fail the build instead of installing into a wrong place: output without an
+# N.N version would leave mm empty and write ~/.config/kicad//, and an empty table or
+# fewer than 200 symbol rows (the upstream template lists 223) means the template moved.
+RUN set -eux; \
+    ver="$(QT_QPA_PLATFORM=offscreen kicad-cli version)"; \
+    mm="$(echo "$ver" | sed -nE 's/^([0-9]+\.[0-9]+).*/\1/p' | head -n1)"; \
+    echo "$mm" | grep -Eq '^[0-9]+\.[0-9]+$'; \
+    cfg="/home/codeuser/.config/kicad/${mm}"; \
+    mkdir -p "$cfg"; \
+    cp /usr/share/kicad/template/sym-lib-table /usr/share/kicad/template/fp-lib-table "$cfg/"; \
+    test -s "$cfg/sym-lib-table"; \
+    test -s "$cfg/fp-lib-table"; \
+    test "$(grep -c '(lib ' "$cfg/sym-lib-table")" -ge 200; \
+    mkdir -p /home/codeuser/.local/share/kicad-mcp
 
 ENV VARIANT=kicad
 # Offscreen Qt platform: pcbnew may initialize Qt during plotting/export. (ref: KI-003)

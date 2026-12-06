@@ -15,4 +15,4 @@
 ## Notes (c)
 
 - The C toolchain is the base image's `gcc`/`g++`/`make`.
-- No cmake or gdb is baked in; install with `sudo apt-get install` when needed.
+- No cmake or gdb is baked in; install with `sudo apt-get update && sudo apt-get install` when needed.

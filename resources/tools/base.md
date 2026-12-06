@@ -1,7 +1,7 @@
 # claude-env container toolchain
 
 Describes the container image, not /workspace. Every listed binary is
-confirmed on PATH at build time.
+checked on PATH at build.
 
 ## Tools (all variants)
 
@@ -12,7 +12,7 @@ confirmed on PATH at build time.
 | `web-fetch.sh` `http` | trafilatura fetch; HTTPie | Read a page (WebFetch denied); raw HTTP |
 | `pandoc` `pdftotext` `tesseract` | Doc/PDF/image text extraction | Convert formats, extract PDF text, OCR |
 | `sqlite3` `litecli` `psql` `pgcli` `csvlook` `csvsql` | DB/CSV clients | Query sqlite/Postgres, inspect CSV |
-| `magick` `ffmpeg` `dot` | Image/media/graph rendering | Convert media, render a Graphviz diagram |
+| `magick` `ffmpeg` `dot` `rsvg-convert` | Image/media/graph rendering | Convert media/SVG, render Graphviz |
 
 ## Environment (all variants)
 
@@ -22,7 +22,7 @@ confirmed on PATH at build time.
 
 ## Notes (all variants)
 
-- MCP `serena` (LSP code navigation) is registered for /workspace in every variant.
-- `python` is Serena's venv (no pip); `pip` is the cli-tools venv's; install into neither -- use `uv venv`/`uvx` or `sudo apt-get install`.
-- Runtime state lives under /workspace/.claudeproject.
-- `VARIANT` is absent here (unset for base alone); each variant sheet's own table lists it.
+- MCP `serena` (LSP navigation) is registered for /workspace.
+- `python` is Serena's venv, `pip` the cli-tools venv's; install into neither: use `uv venv`/`uvx`, or `sudo apt-get update && sudo apt-get install` (no apt lists ship).
+- Runtime state: /workspace/.claudeproject.
+- `VARIANT` is listed in each variant sheet, not here.

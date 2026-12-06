@@ -8,6 +8,9 @@ ENV DEBIAN_FRONTEND=noninteractive
 ARG USER_UID=1000
 ARG USER_GID=1000
 
+# Every apt RUN deletes /var/lib/apt/lists: baked indexes point at superseded .debs
+# within weeks and 404, so a runtime install needs `sudo apt-get update` regardless
+# and the saved space is secondary.
 RUN apt-get update && \
     apt-get install -y \
     python3 \
@@ -47,6 +50,11 @@ RUN apt-get update && \
     man-db \
     postgresql-client \
     imagemagick \
+    # rsvg-convert is magick's SVG delegate; without it magick fails on every SVG and
+    # `dot -Tsvg` output cannot be rasterized. It lives in base, not Dockerfile.kicad,
+    # because the broken delegate belongs to the base image's magick and affects all 14
+    # variants (about 6 MB).
+    librsvg2-bin \
     ffmpeg \
     net-tools \
     dnsutils \

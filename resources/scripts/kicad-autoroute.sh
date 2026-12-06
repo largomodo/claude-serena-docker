@@ -3,14 +3,26 @@
 #
 #   export DSN (pcbnew SWIG) -> freerouting -> import SES (pcbnew SWIG) -> save board
 #
-# Usage: kicad-autoroute <board.kicad_pcb> [max_passes]
+# Usage: kicad-autoroute [-h|--help] <board.kicad_pcb> [max_passes]
+#
+# Design rules (clearance, track width, vias) come from the .kicad_pro beside the
+# board. Zones are not refilled; refill them in pcbnew after routing.
 #
 # Writes <board>.dsn, <board>.ses and <board>-routed.kicad_pcb beside the input.
 # The original board is never modified; routed copper lands in the -routed copy.
 set -euo pipefail
 
+USAGE="Usage: kicad-autoroute [-h|--help] <board.kicad_pcb> [max_passes]"
+
+case "${1:-}" in
+    -h|--help)
+        echo "$USAGE"
+        exit 0
+        ;;
+esac
+
 if [ "$#" -lt 1 ]; then
-    echo "Usage: kicad-autoroute <board.kicad_pcb> [max_passes]" >&2
+    echo "$USAGE" >&2
     exit 2
 fi
 

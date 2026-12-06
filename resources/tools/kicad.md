@@ -4,31 +4,31 @@
 
 | Tool | What | Use when |
 | --- | --- | --- |
-| `kicad-cli` | Export/DRC/ERC/plot | Export, check, or plot a design |
-| `freeroute` | Headless freerouting | Autorouting a single DSN/SES pair |
-| `kicad-autoroute` | Wraps freeroute: export, route, reimport | One-command autorouting of a .kicad_pcb |
-| `java` | JDK 25 for freerouting | Debugging a freerouting launch failure |
+| `kicad-cli` | Export/DRC/ERC/plot/render | Check, export or render a design |
+| `kicad-3dmodels` | Fetches a board's missing 3D models | Before `kicad-cli pcb render` |
+| `freeroute` `java` | Headless freerouting on JDK 25 | Autorouting one DSN/SES pair |
+| `kicad-autoroute` | Export, freeroute, reimport | Autorouting a .kicad_pcb |
 
 ## Environment (kicad)
 
 | Variable | What |
 | --- | --- |
 | `VARIANT` | Container variant name (`kicad`) |
-| `JAVA_HOME` | JDK installation root |
-| `KICAD_BACKEND` | Forces the file-based SWIG backend |
-| `FREEROUTING_JAR` | Baked freerouting jar path |
-| `QT_QPA_PLATFORM` | Forces offscreen Qt rendering |
+| `JAVA_HOME` | JDK root |
+| `KICAD_BACKEND` | Forces the SWIG backend |
+| `FREEROUTING_JAR` | Baked freerouting jar |
+| `QT_QPA_PLATFORM` | Offscreen Qt |
 
 ## MCP servers (kicad)
 
 | Server | What |
 | --- | --- |
-| `kicad` | `node /opt/kicad-mcp/dist/index.js`; SWIG backend |
+| `kicad` | /opt/kicad-mcp on the SWIG backend |
 
 ## Notes (kicad)
 
-- `pcbnew` imports only from /opt/kicad-mcp/.venv/bin/python, not `python`.
-- No Specctra subcommand in kicad-cli 9; use `kicad-autoroute` or kicad_specctra.py.
-- No display; the IPC backend is unavailable.
-- Read /usr/local/share/claude-env/tools/kicad-notes.md for autorouting, scripting pcbnew, or a pcbnew import error.
-- Presence on PATH is what the build verifies; it does not guarantee a tool succeeds for every invocation.
+- `pcbnew` imports only in /opt/kicad-mcp/.venv/bin/python, not `python`.
+- No display: SWIG backend only. kicad-cli 9 has no Specctra subcommand.
+- Renders are bare until `kicad-3dmodels <board>` has run.
+- JLCPCB parts DB persists per project; check its age before trusting stock.
+- Read /usr/local/share/claude-env/tools/kicad-notes.md for autorouting, renders, JLCPCB, kicad-cli or pcbnew detail.
