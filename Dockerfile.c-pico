@@ -1,5 +1,6 @@
+ARG BASE_IMAGE=claude-env-base
 ARG BASE_TAG=latest
-FROM claude-env-base:${BASE_TAG}
+FROM ${BASE_IMAGE}:${BASE_TAG}
 
 USER root
 
@@ -104,4 +105,4 @@ RUN cat /usr/local/share/claude-env/tools/base.md /usr/local/share/claude-env/to
     check-tools.sh /usr/local/share/claude-env/claude-env.md
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD claude --version && python --version || exit 1
+    CMD $HARNESS_CMD --version && python --version || exit 1

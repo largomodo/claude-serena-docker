@@ -1,7 +1,9 @@
 # CLAUDE.md
 
 Per-variant tool sheets concatenated at build time into the image and
-imported into every Claude Code session as ~/.claude/claude-env.md.
+delivered to every agent session by the harness hook. Notes files are
+harness-neutral: they name `mcp-reregister` and `.${HARNESS}project`, not a
+specific agent.
 
 ## Index
 

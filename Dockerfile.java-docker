@@ -1,5 +1,6 @@
+ARG BASE_IMAGE=claude-env-base
 ARG BASE_TAG=latest
-FROM claude-env-base:${BASE_TAG}
+FROM ${BASE_IMAGE}:${BASE_TAG}
 
 # Merges the java variant's toolchain with image-dev's rootless Docker-in-Docker
 # so Quarkus container workflows (Testcontainers, Dev Services, image builds) run
@@ -12,7 +13,7 @@ USER root
 
 # Java 25 LTS configuration -- same pins and calls as Dockerfile.java. Values come from the
 # x-java-toolchain anchor in docker-compose.yml (single source of truth across
-# java, java-docker, java-angular). (ref: DL-001)
+# java, java-docker, java-angular).
 # Builds go through ./build.sh -- a bare
 # `docker build` has no versions and fails the guard below.
 ARG JAVA_LANG_VERSION
@@ -30,7 +31,7 @@ ARG LOMBOK_VERSION
 ARG LOMBOK_SHA256
 
 # Fails fast on an out-of-compose build rather than silently drifting from
-# the anchor with a stale default. (ref: DL-002)
+# the anchor with a stale default.
 RUN test -n "${JAVA_LANG_VERSION}" && test -n "${ADOPTIUM_VERSION}" && test -n "${ADOPTIUM_BUILD}" \
     && test -n "${JDTLS_VERSION}" && test -n "${JDTLS_TIMESTAMP}" && test -n "${JDTLS_SHA256}" \
     && test -n "${LOMBOK_VERSION}" && test -n "${LOMBOK_SHA256}" \
@@ -117,4 +118,4 @@ ENTRYPOINT ["/home/codeuser/start-dockerd.sh"]
 # socket can bind-mount it into the Ryuk container.
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-    CMD docker info >/dev/null 2>&1 && claude --version && java --version && python --version || exit 1
+    CMD docker info >/dev/null 2>&1 && $HARNESS_CMD --version && java --version && python --version || exit 1

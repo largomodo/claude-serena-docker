@@ -1,5 +1,6 @@
+ARG BASE_IMAGE=claude-env-base
 ARG BASE_TAG=latest
-FROM claude-env-base:${BASE_TAG}
+FROM ${BASE_IMAGE}:${BASE_TAG}
 
 USER root
 
@@ -48,4 +49,4 @@ RUN cat /usr/local/share/claude-env/tools/base.md /usr/local/share/claude-env/to
 ENTRYPOINT ["/home/codeuser/start-dockerd.sh"]
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-    CMD docker info >/dev/null 2>&1 && claude --version && python --version || exit 1
+    CMD docker info >/dev/null 2>&1 && $HARNESS_CMD --version && python --version || exit 1

@@ -4,7 +4,7 @@
 # Usage: freeroute <input.dsn> <output.ses> [max_passes] [extra freerouting args...]
 #
 # Thin wrapper around /opt/freerouting/freerouting.jar. -Djava.awt.headless=true is
-# mandatory: freerouting touches AWT geometry even with no GUI window (ref: KI-006).
+# mandatory: freerouting touches AWT geometry even with no GUI window.
 set -euo pipefail
 
 if [ "$#" -lt 2 ]; then

@@ -43,11 +43,14 @@ ls_specific_settings:
   cpp:
     ls_path: /usr/bin/clangd
 
-# Per-project data (project.yml, memories, cache) lives in the gitignored
-# .claudeproject, so the user's repository gets no .serena directory. A project
-# that has a .serena folder uses it. Memories stored here are not shareable
-# through the repository.
-project_serena_folder_location: "$projectDir/.claudeproject/serena"
+# Per-project data (project.yml, memories, cache) lives in the harness's
+# gitignored state folder (.<harness>project), so the user's repository gets no
+# .serena directory. init-workspace.sh substitutes the placeholder below on every
+# launch; the placeholder avoids a leading $ because Serena expands $projectDir
+# itself and would misread an unknown $-token. A project that has a .serena
+# folder uses it. Memories stored here are not shareable through the
+# repository.
+project_serena_folder_location: "$projectDir/@HARNESS_STATE_DIR@/serena"
 
 # Serena's loader requires the key; the project registry starts empty.
 projects: []

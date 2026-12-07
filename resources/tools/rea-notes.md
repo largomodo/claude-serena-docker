@@ -43,20 +43,15 @@ from any PATH (sudo, an MCP entry). A Node version message from REA means
 it was started some other way, e.g. through /opt/rea/bin/rea directly.
 `sudo npm` resolves the apt npm; use `sudo /opt/node/bin/npm`.
 
-**Tools missing in Claude Code.** init-workspace.sh registers the server on
-every launch (remove-then-add). Re-register manually with:
+**Tools missing in the agent.** init-workspace.sh registers the server on
+every launch. Re-register manually with `mcp-reregister`, then reload or
+restart the session.
 
-```bash
-claude mcp remove rea
-claude mcp add rea -e GHIDRA_INSTALL_DIR=/opt/ghidra -e REA_MCP_INPUT_SCHEMA_PROFILE=compact -- rea mcp
-# android: also -e REA_JADX_MCP_JAR=/opt/jadx-mcp/jadx-headless-mcp.jar -e REA_APKTOOL_COMMAND=/usr/local/bin/apktool -e REA_ADB_PATH=/opt/android-sdk/platform-tools/adb -e REA_MITMDUMP_COMMAND=/opt/mitmproxy/.venv/bin/mitmdump
-```
+The android registration passes more environment variables (the JADX MCP jar,
+Apktool, adb and mitmdump paths) because REA locates those providers only
+through them, and the MCP entry cannot rely on the environment of the shell
+that spawns it.
 
-The android entry lists more -e variables because REA locates its JADX,
-Apktool, adb and mitmdump providers only through them, and the MCP entry
-cannot rely on the environment of the shell that spawns it.
-
-`claude mcp get rea` shows what init-workspace.sh registered. The compact profile keeps REA's ~270-tool catalog advertisement small. The
-bundled skill `reverse-engineer-anything` is copied from /opt/rea into
-~/.claude/skills on every launch, next to the claude-config skills; it stays
-untracked there and is never committed to claude-config.
+The harness's own MCP listing shows what init-workspace.sh registered. The compact profile keeps REA's ~270-tool catalog advertisement small. The
+bundled skill `reverse-engineer-anything` is copied from /opt/rea into the
+harness's skill directory on every launch.

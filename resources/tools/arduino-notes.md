@@ -19,7 +19,7 @@ Non-Ubuntu hosts whose dialout GID differs from 20 need `--privileged`, the same
 
 Libraries: `arduino-cli lib search <name>` / `arduino-cli lib install
 "<name>"` land under `~/Arduino/libraries`, which `launch.sh` persists to
-`.claudeproject/Arduino`.
+`.${HARNESS}project/Arduino` (the state folder).
 
 Serena and `.ino`: clangd has no `.ino` language, so an `.ino`-only sketch
 reports no source files. Run `arduino-cli compile -b arduino:avr:nano

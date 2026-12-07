@@ -1,11 +1,12 @@
+ARG BASE_IMAGE=claude-env-base
 ARG BASE_TAG=latest
-FROM claude-env-base:${BASE_TAG}
+FROM ${BASE_IMAGE}:${BASE_TAG}
 
 USER root
 
 # Java 25 LTS configuration
 # Values come from the x-java-toolchain anchor in docker-compose.yml (single
-# source of truth across java, java-docker, java-angular). (ref: DL-001)
+# source of truth across java, java-docker, java-angular).
 # Builds go through
 # ./build.sh -- a bare `docker build` has no versions and fails the guard below.
 # The URL templates and install procedure live in the shared scripts under
@@ -25,7 +26,7 @@ ARG LOMBOK_VERSION
 ARG LOMBOK_SHA256
 
 # Fails fast on an out-of-compose build rather than silently drifting from
-# the anchor with a stale default. (ref: DL-002)
+# the anchor with a stale default.
 RUN test -n "${JAVA_LANG_VERSION}" && test -n "${ADOPTIUM_VERSION}" && test -n "${ADOPTIUM_BUILD}" \
     && test -n "${JDTLS_VERSION}" && test -n "${JDTLS_TIMESTAMP}" && test -n "${JDTLS_SHA256}" \
     && test -n "${LOMBOK_VERSION}" && test -n "${LOMBOK_SHA256}" \
@@ -70,12 +71,12 @@ USER codeuser
 
 ENV VARIANT=java
 
-# The concatenated sheet is imported into every agent session via
-# ~/.claude/claude-env.md; the check keeps it honest. Must stay the last
+# The concatenated sheet is delivered to every agent session by the
+# harness hook; the check keeps it honest. Must stay the last
 # RUN, after USER codeuser and after every ENV line, so the check sees
 # VARIANT.
 RUN cat /usr/local/share/claude-env/tools/base.md /usr/local/share/claude-env/tools/java.md > /usr/local/share/claude-env/claude-env.md && \
     check-tools.sh /usr/local/share/claude-env/claude-env.md
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD claude --version && java --version && python --version || exit 1
+    CMD $HARNESS_CMD --version && java --version && python --version || exit 1

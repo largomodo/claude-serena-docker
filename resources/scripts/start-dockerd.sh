@@ -7,7 +7,7 @@ export XDG_RUNTIME_DIR=/run/user/$(id -u)
 
 # The daemon inherits the container's terminal, and it logs every build step
 # and container start; left on the tty that output interleaves with whatever
-# runs in the foreground (claude, a shell). It goes to a file instead.
+# runs in the foreground (the agent session or a shell). It goes to a file instead.
 DOCKERD_LOG="${XDG_RUNTIME_DIR}/dockerd.log"
 
 echo "Starting rootless Docker daemon (log: ${DOCKERD_LOG})..."

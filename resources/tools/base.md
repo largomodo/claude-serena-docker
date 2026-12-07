@@ -24,5 +24,5 @@ checked on PATH at build.
 
 - MCP `serena` (LSP navigation) is registered for /workspace.
 - `python` is Serena's venv, `pip` the cli-tools venv's; install into neither: use `uv venv`/`uvx`, or `sudo apt-get update && sudo apt-get install` (no apt lists ship).
-- Runtime state: /workspace/.claudeproject.
+- Runtime state: .${HARNESS}project.
 - `VARIANT` is listed in each variant sheet, not here.

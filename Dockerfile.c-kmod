@@ -3,7 +3,7 @@
 # hardware. Written for the sc0710 capture-card driver; named for the task
 # because nothing here is specific to that card.
 #
-# Key decisions (ref: plan-elgato-dev.md):
+# Key decisions:
 # - Separate variant, not an extension of `c`: launch.sh grants mounts per
 #   variant, and plain `c` must stay free of host kernel mounts.
 # - No linux-headers-* package: launch.sh bind-mounts the host's
@@ -18,8 +18,9 @@
 #   and pahole is never run), sparse (0.6.4 fails this kernel's
 #   scripts/checker-valid.sh and pulls in a second compiler, gcc-14), bear
 #   (kmod-compdb uses kbuild's own compile-database generator).
+ARG BASE_IMAGE=claude-env-base
 ARG BASE_TAG=latest
-FROM claude-env-base:${BASE_TAG}
+FROM ${BASE_IMAGE}:${BASE_TAG}
 
 USER root
 
@@ -60,11 +61,11 @@ USER codeuser
 
 ENV VARIANT=c-kmod
 
-# The sheet is imported into every agent session via ~/.claude/claude-env.md;
+# The sheet is delivered to every agent session by the harness hook;
 # the check keeps it honest. Must stay the last RUN, after USER codeuser and
 # after every ENV line, so the check sees VARIANT.
 RUN cat /usr/local/share/claude-env/tools/base.md /usr/local/share/claude-env/tools/c-kmod.md > /usr/local/share/claude-env/claude-env.md && \
     check-tools.sh /usr/local/share/claude-env/claude-env.md
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD claude --version && python --version || exit 1
+    CMD $HARNESS_CMD --version && python --version || exit 1

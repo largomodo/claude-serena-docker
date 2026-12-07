@@ -1,5 +1,6 @@
+ARG BASE_IMAGE=claude-env-base
 ARG BASE_TAG=latest
-FROM claude-env-base:${BASE_TAG}
+FROM ${BASE_IMAGE}:${BASE_TAG}
 
 USER root
 
@@ -20,7 +21,7 @@ ARG ADOPTIUM_BUILD=2
 # These two images are the reference for REA registration: their `rea` MCP
 # entry carries only GHIDRA_INSTALL_DIR and the compact profile, and REA's
 # node_modules/frida is absent. Rebuilding x86 and 68k and comparing
-# `claude mcp get rea` and that path is the check that shared-script edits
+# the harness's MCP listing of `rea` and that path is the check that shared-script edits
 # left them unchanged.
 ARG GHIDRA_VERSION
 ARG GHIDRA_DATE
@@ -55,7 +56,8 @@ RUN bash /usr/local/share/claude-env/install/install-node.sh "${REA_NODE_VERSION
 ENV PATH="/opt/node/bin:${PATH}"
 
 # REA: MCP server + CLI over the Ghidra above (DOS MZ, explicit COM, PE, ELF,
-# raw x86 images). Registered with Claude Code by init-workspace.sh.
+# raw x86 images). Registered with the harness's MCP client by init-workspace.sh
+# (mcp-reregister repeats it).
 RUN bash /usr/local/share/claude-env/install/install-rea.sh "${REA_VERSION}"
 
 RUN uv pip install --python /opt/cli-tools/.venv/bin/python capstone pefile
@@ -81,7 +83,7 @@ ENV VARIANT=x86
 # otherwise searches PATH for ghidraRun, which this image does not link).
 ENV GHIDRA_INSTALL_DIR=/opt/ghidra
 
-# The sheet is imported into every agent session via ~/.claude/claude-env.md;
+# The sheet is delivered to every agent session by the harness hook;
 # the check keeps it honest. Must stay the last RUN, after USER codeuser and
 # after every ENV line, so the check sees VARIANT and GHIDRA_INSTALL_DIR.
 RUN cat /usr/local/share/claude-env/tools/base.md /usr/local/share/claude-env/tools/x86.md > /usr/local/share/claude-env/claude-env.md && \

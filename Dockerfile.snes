@@ -1,5 +1,6 @@
+ARG BASE_IMAGE=claude-env-base
 ARG BASE_TAG=latest
-FROM claude-env-base:${BASE_TAG}
+FROM ${BASE_IMAGE}:${BASE_TAG}
 
 USER root
 
@@ -141,4 +142,4 @@ RUN cat /usr/local/share/claude-env/tools/base.md /usr/local/share/claude-env/to
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD test -f /opt/ghidra/Ghidra/Processors/65816/data/languages/65816.sla \
         && test -f /opt/ghidra/Ghidra/Extensions/SnesLoader/extension.properties \
-        && claude --version && python --version || exit 1
+        && $HARNESS_CMD --version && python --version || exit 1

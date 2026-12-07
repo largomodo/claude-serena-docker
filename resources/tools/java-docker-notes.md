@@ -17,10 +17,10 @@ kafka, etc.) is roughly 6GB. If the host runs out of memory, Testcontainers
 and Dev Services report the symptom (a container that unexpectedly exited)
 rather than the cause -- give the host at least 8GB.
 
-Inner daemon storage is bind-mounted to /workspace/.claudeproject/docker so
+Inner daemon storage is bind-mounted to /workspace/.${HARNESS}project/docker so
 image pulls survive a relaunch. Those files are owned by subuids
 (100000+), not the host user -- reclaim disk space with
-`sudo rm -rf .claudeproject/docker`. That data-root is not portable
+`sudo rm -rf ".${HARNESS}project/docker"`. That data-root is not portable
 between storage drivers (`fuse-overlayfs` vs `vfs`); wipe it before
 relaunching under a different driver and let the daemon repopulate it.
 

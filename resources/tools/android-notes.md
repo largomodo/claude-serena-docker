@@ -22,7 +22,7 @@ rule. A server bound to docker0 is reachable, unauthenticated, from every
 container on the default bridge and from local processes: start it only for
 dynamic sessions and run `adb kill-server` afterwards. Optional hardening: a
 host firewall rule limiting tcp/5037 on docker0. Relay log:
-.claudeproject/adb-relay.log.
+.${HARNESS}project/adb-relay.log.
 
 If the host server is not running or not bound to the docker0 IP, socat
 still accepts on 127.0.0.1:5037 and closes after its upstream connect fails,
@@ -30,7 +30,7 @@ so `adb devices` shows a connection/protocol error instead of "daemon not
 running". Check that `ss -ltn | grep 5037` on the host shows
 <docker0-ip>:5037, `echo $ADB_HOST_SERVER` and
 `getent hosts host.docker.internal` in the container, and the connect errors
-in .claudeproject/adb-relay.log.
+in .${HARNESS}project/adb-relay.log.
 
 socat dials the host server per connection, so the relay starts cleanly even
 when the host server is down.
@@ -50,7 +50,7 @@ REA_MITMDUMP_COMMAND.
 
 **blutter (Flutter).** `blutter <apk or lib/arm64-v8a dir> <outdir>`. The
 first run per Dart version clones the Dart SDK from GitHub and builds it for
-minutes (network needed); the cache lives in .claudeproject/blutter.
+minutes (network needed); the cache lives in .${HARNESS}project/blutter.
 
 **Unity.** `cpp2il --game-path <dir>`;
 `il2cppdumper <libil2cpp.so> <global-metadata.dat> <outdir>`. Il2CppDumper is a

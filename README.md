@@ -1,6 +1,6 @@
-# Claude Code & Serena Environment
+# Claude Code / Pi & Serena Environment
 
-A containerized development environment integrating Anthropic's **Claude Code** CLI with the **Serena** autonomous coding agent, supporting 14 domain-specific variants.
+A containerized development environment integrating an agent CLI, either Anthropic's **Claude Code** (default) or the **Pi** coding agent, with the **Serena** autonomous coding agent, supporting 14 domain-specific variants. The agent CLI is the *harness*, selected at build and launch with `--harness <name>`.
 
 This project orchestrates an ephemeral runtime that provisions tool configuration, language servers, and authentication persistence automatically, eliminating environment drift between host and agent.
 
@@ -15,7 +15,8 @@ This project orchestrates an ephemeral runtime that provisions tool configuratio
 *   **Base:** Ubuntu 26.04
 *   **Runtime:** Python 3 (managed via `uv`); Temurin JDK 25 in the java, java-docker, java-angular, x86, snes, 68k, kicad and android variants
 *   **Agent Stack:**
-    *   **Claude Code:** CLI interface for Anthropic's models.
+    *   **Claude Code:** CLI interface for Anthropic's models (harness `claude`, the default).
+    *   **Pi:** `pi` CLI (npm `@earendil-works/pi-coding-agent`, pinned by `PI_VERSION` in `harness/pi/Dockerfile`) that reaches models through OpenRouter (harness `pi`).
     *   **Serena:** Autonomous agent acting as an MCP (Model Context Protocol) server.
 
 ## Variants
@@ -41,7 +42,7 @@ Default FQBN targets Optiboot-bootloader boards (most genuine Nanos); ATmegaBOOT
 clones need the `cpu=atmega328old` variant -- see Troubleshooting's "arduino:
 upload fails" entry.
 
-Each image also ships a tool sheet (`resources/tools/`) imported into every Claude Code session inside the container.
+Each image also ships a tool sheet (`resources/tools/`) delivered to every agent session inside the container by the harness (Claude Code imports it through `@claude-env.md`; Pi appends it to its system prompt).
 
 ## Usage
 
@@ -58,15 +59,28 @@ CLAUDE_CODE_OAUTH_TOKEN=your-token-here
 
 If no token is provided, Claude Code will prompt for interactive authentication on first launch.
 
+**Pi** authenticates with an OpenRouter key instead:
+
+```bash
+# .env
+OPENROUTER_API_KEY=your-key-here
+```
+
+`launch.sh --harness pi` forwards the key into the container; a shell-exported value wins over `.env`, as for the Claude token. Never run `/login` inside the container: the key arrives through the environment, and Pi has no permission layer, so every process in the container can read it. Set a spending limit on the key. `launch.sh` warns when the key is empty.
+
+Pi has no image default model. With only `OPENROUTER_API_KEY` set, Pi starts on the `openrouter` provider; pick the model with `/model` (or `pi --model openrouter/<id>`). The choice persists per project in `.piproject/.pi/agent/settings.json`.
+
 ### 2. Build
 Build the image using the host's UID/GID context:
 ```bash
-# Build base image then all 14 variants
-./build.sh [tag]
+# Build the common image, the harness base image, then all 14 variants
+./build.sh [--harness <name>] [tag]
 
-# Build base image then a single variant
-./build.sh [tag] <variant>
+# Same, for a single variant
+./build.sh [--harness <name>] [tag] <variant>
 ```
+
+`--harness` defaults to `claude`. The build has three steps: `Dockerfile.base` builds `agent-env-common:<tag>` (no harness), `harness/<name>/Dockerfile` builds `<name>-env-base:<tag>`, and the variant Dockerfiles build `<name>-env-<variant>:<tag>` FROM it (`BASE_IMAGE` build arg). The available harnesses are the directories under `harness/` that hold a `Dockerfile`; `./build.sh -h` lists them.
 
 > **Note:** Java/JDT-LS versions are pinned once in `docker-compose.yml` (the `x-java-toolchain` anchor) for the three Java-bearing variants (`java`, `java-docker`, `java-angular`). Building `Dockerfile.java`, `Dockerfile.java-docker` or `Dockerfile.java-angular` directly with `docker build` fails the toolchain guard; use `./build.sh` (compose-driven), which supplies the required values. JDT-LS carries a pinned sha256 in the anchor, like Lombok, because the `.sha256` file on download.eclipse.org sits on the same origin as the tarball. The other JDK-bearing variants (`x86`, `snes`, `68k`, `kicad`) keep their Temurin pins as Dockerfile ARG defaults at the same JDK 25 build: the anchor is scoped to the three variants that also pin JDT-LS and Lombok, and extending it to all seven would remove the ARG defaults that let those four Dockerfiles build with a bare `docker build`. A JDK bump therefore edits the anchor and the ARG defaults in those four Dockerfiles. apt Maven on JDK 25 prints `sun.misc.Unsafe` WARNING lines from its bundled guava; they are cosmetic. apt Maven also pulls `openjdk-25-jre-headless` into `/usr/lib/jvm`; the Temurin JDK at `/opt/java/openjdk` stays the only javac JDK because `ENV PATH` puts its `bin` first, so `java` resolves to Temurin.
 
@@ -83,8 +97,10 @@ Build the image using the host's UID/GID context:
 ### 3. Launch
 Mount a local project directory to the container's workspace:
 ```bash
-./launch.sh [--raw-io] [--kmod] [--pci-device <bdf>] <variant> /path/to/your/project [tag]
+./launch.sh [--harness <name>] [--raw-io] [--kmod] [--pci-device <bdf>] <variant> /path/to/your/project [tag]
 ```
+
+`--harness <name>` (default `claude`) selects the image family `<name>-env-<variant>` and the state folder `.<name>project/`; like `--raw-io` it is command-line only, so a `HARNESS` line in `.env` cannot redirect a launch. Pi: `./launch.sh --harness pi <variant> /path/to/your/project`.
 
 `--raw-io` adds `CAP_SYS_RAWIO` to the container (`--cap-add SYS_RAWIO`) so tools can use `ioperm`/`iopl` and `inb`/`outb` on host I/O ports, for example uCON64 on a PCI/PCIe parallel card. It is named for the capability, not the device: `--parallel-port` would understate what `CAP_SYS_RAWIO` grants and imply `/dev/parport*` passthrough, which does not happen. It is off by default, applies to every variant, and is accepted in any position (`--` ends option parsing; a host path beginning with `-` needs it). It is a command-line flag only, with no `.env` or environment equivalent, because `launch.sh` sources `.env` and a switch there could stay on unnoticed. The capability sits in the bounding set only, so run the tool through `sudo` (`sudo ucon64 ...`); `codeuser` itself has no effective capability. Port I/O needs no `/dev` node, and Docker's default seccomp profile admits `ioperm`/`iopl` once `CAP_SYS_RAWIO` is present, so no seccomp, AppArmor or `--privileged` relaxation is added. It requires a rootful Docker daemon on the host and a host kernel without lockdown; `launch.sh` warns about either condition and still launches, because `DOCKER_HOST` may name a different machine than the one it inspects. **Security consequence:** anything in the container that can use `sudo`, including an agent, can then write host I/O ports and hang or compromise the host. Launch with the flag only for sessions that need it. The container receives `CLAUDE_ENV_RAW_IO=true|false`, set at launch only: it must not appear in a tool-sheet `## Environment` table, because `check-tools.sh` runs at build time, where it is unset, and would fail the build. The base tool sheet (`resources/tools/base.md`) deliberately omits the variable: its token cap leaves no room, so agents learn about the switch from this README and not from the sheet; do not add a bullet there. Capabilities are fixed at container creation, so enabling it later means relaunching.
 
@@ -114,23 +130,23 @@ The `c-kmod` variant builds an out-of-tree kernel module against the host's runn
 The reload loop inside the container is `make && make unload && make load && kmod-nodes`; `kmod-compdb` writes a `compile_commands.json` for clangd/Serena after the first `make`. Details are in `resources/tools/c-kmod-notes.md`, which mirrors this section and the `c-kmod:` Troubleshooting entries (edit both).
 
 On startup, the container:
-1. Pulls Claude Code configuration from GitHub
+1. Runs the harness's provisioning (claude: pulls claude-config from GitHub; pi: creates `~/.pi/agent`)
 2. Configures Serena with sensible defaults
 3. Auto-detects your project language (varies by variant) and indexes it
-4. Registers Serena as a Claude Code MCP tool
-5. Installs the container tool sheet into ~/.claude/claude-env.md
+4. Registers Serena as an MCP tool through the harness
+5. Delivers the container tool sheet (claude: `~/.claude/claude-env.md`; pi: `~/.pi/agent/APPEND_SYSTEM.md`)
 
 Once ready, you can interact via:
 *   **Interactive Shell:** The container drops you into `bash`.
-*   **Claude CLI:** Run `claude` to start a session. Serena is already registered as an MCP tool.
+*   **Agent CLI:** Run `claude` (or `pi` under `--harness pi`) to start a session. Serena is already registered as an MCP tool.
 
 The Serena web dashboard is available at `http://localhost:24282/dashboard/`. It listens on 0.0.0.0 inside the container (`launch.sh` publishes the port) and Serena runs with the REPL agent interface, so it exposes exactly two tools, `mcp__serena__serena_repl` and `mcp__serena__initial_instructions`; every operation is a facade method inside REPL code (`s.lsp.find_symbol`, `s.edit.replace_content`, ...), and per-operation names such as `mcp__serena__find_symbol` do not exist. The claude-config agents and conventions are written for this interface.
 
-> **Important:** Inside the container, `claude` is aliased to `claude --dangerously-skip-permissions`, which skips all tool permission prompts. This is intentional for unattended agent workflows but means Claude Code will execute file edits, shell commands, and other tools without asking for confirmation.
+> **Important:** Inside a claude-harness container, `claude` is aliased to `claude --dangerously-skip-permissions`, which skips all tool permission prompts. This is intentional for unattended agent workflows but means Claude Code will execute file edits, shell commands, and other tools without asking for confirmation.
 
 > **Important:** Always stop the container with `docker stop`, not `docker kill`. On first launch, session credentials are saved via an EXIT trap that only fires on graceful shutdown. Using `docker kill` (SIGKILL) bypasses the trap and your credentials won't be persisted.
 
-> **Note:** Running multiple containers against the same workspace directory simultaneously is not supported. Concurrent bind mounts to the same `.claudeproject/` directory can corrupt state.
+> **Note:** One container per project at a time. Concurrent bind mounts to the same `.<harness>project/` directory can corrupt state, and every container publishes the Serena dashboard on host port 24282, so a second launch fails on the port. Different harnesses use different state folders (`.claudeproject`, `.piproject`) but still share the port and `.ghidra-projects` (work product, not harness state).
 
 > **Note:** The java-docker variant publishes fixed host ports `8080` and `5005` (Quarkus dev mode and the Java debugger). Running two java-docker instances at once on the same host causes a port collision on launch; only one instance can bind these ports at a time.
 
@@ -160,37 +176,44 @@ serena project create --language <lang> --index
 
 > **Note:** For the gowin variant, Serena detects Python helper/testbench scripts only. No Verilog LSP is available; use Gowin EDA or Yosys directly for HDL synthesis and simulation.
 
-> **Note:** For the java-angular variant, Serena detects all present languages (java, angular, python) and creates a single polyglot project (`.claudeproject/serena/project.yml` lists all of them, never listing typescript alongside angular). A warning prints at init if Angular source is present without `node_modules`.
+> **Note:** For the java-angular variant, Serena detects all present languages (java, angular, python) and creates a single polyglot project (`.<harness>project/serena/project.yml` lists all of them, never listing typescript alongside angular). A warning prints at init if Angular source is present without `node_modules`.
 
 ## Persistence
 
-All mutable state lives in `.claudeproject/` at the workspace root (gitignored). Configs, credentials, and caches survive container restarts as long as the same host directory is mounted.
+All mutable state lives in one state folder per harness at the workspace root: `.claudeproject/` for claude, `.piproject/` for pi (`.<harness>project/` in general; gitignored). Every cache below is per folder, so the same project launched under both harnesses keeps two independent sets. `.ghidra-projects/` is shared across harnesses on purpose: it holds Ghidra analysis work product (the project's own artifacts), not harness state, so it sits outside `.<name>project/`. Configs, credentials, and caches survive container restarts as long as the same host directory is mounted.
 
 What is persisted:
-- **Claude Code config** (`~/.claude/`) — settings, prompts, MCP registrations. Note: `settings.json` here is per-project and not part of the pulled config repo; container-wide defaults live in the image's managed settings file instead (see Configuration below).
+- **Claude Code config** (`~/.claude/`, claude harness; `.claudeproject/.claude`) — settings, prompts, MCP registrations. Note: `settings.json` here is per-project and not part of the pulled config repo; container-wide defaults live in the image's managed settings file instead (see Configuration below).
   `~/.claude/claude-env.md` is regenerated from the image on each launch and is not part of the pulled config repo.
 - **Serena data** (`~/.serena/`, `$SERENA_HOME`) — configuration, logs, language-server downloads and global memories; downloads happen once per project checkout, not once per launch. `serena_config.yml` is regenerated from the image on each launch, so dashboard edits do not persist
-- **Serena project data** (`.claudeproject/serena/`) — project.yml, memories and cache for the mounted project; a project that already has a `.serena/` directory keeps using it. Memories kept here are not shared through the project's repository. `init-workspace.sh` writes `.claudeproject/.gitignore` (`*`) whenever it is missing, and moves the `.serena/logs` directory that Serena's indexing step creates in the project root under `.claudeproject/serena/` unless a legacy `.serena/project.yml` exists
+- **Serena project data** (`.<harness>project/serena/`) — project.yml, memories and cache for the mounted project; a project that already has a `.serena/` directory keeps using it. Memories kept here are not shared through the project's repository. `init-workspace.sh` writes `.<harness>project/.gitignore` (`*`) whenever it is missing, and moves the `.serena/logs` directory that Serena's indexing step creates in the project root under `.<harness>project/serena/` unless a legacy `.serena/project.yml` exists
 - **Maven cache** (`~/.m2/`) — downloaded dependencies (java, java-docker, and java-angular variants)
 - **npm cache** (`~/.npm/`) — downloaded packages (java-angular variant), makes `npm ci` after the first fast and network-independent
 - **Arduino sketchbook** (`~/Arduino/`) — libraries from `arduino-cli lib install` (arduino variant)
-- **blutter cache** (`~/.cache/blutter`) — Dart SDK builds per target Dart version (android variant), multi-GB; delete `.claudeproject/blutter` to reclaim
-- **KiCad 3D models** (`/usr/share/kicad/3dmodels`) — kicad variant; models fetched by `kicad-3dmodels`; delete `.claudeproject/kicad-3dmodels` to reclaim
-- **KiCad MCP data** (`~/.local/share/kicad-mcp`) — kicad variant; JLCPCB parts database (download about 436 MB; converted `jlcpcb_parts.db` measures 436 MB, 607,566 parts), never baked; delete `.claudeproject/kicad-mcp` to reclaim or force a fresh catalog
+- **blutter cache** (`~/.cache/blutter`) — Dart SDK builds per target Dart version (android variant), multi-GB; delete `.<harness>project/blutter` to reclaim
+- **KiCad 3D models** (`/usr/share/kicad/3dmodels`) — kicad variant; models fetched by `kicad-3dmodels`; delete `.<harness>project/kicad-3dmodels` to reclaim
+- **KiCad MCP data** (`~/.local/share/kicad-mcp`) — kicad variant; JLCPCB parts database (download about 436 MB; converted `jlcpcb_parts.db` measures 436 MB, 607,566 parts), never baked; delete `.<harness>project/kicad-mcp` to reclaim or force a fresh catalog
 - **Docker image storage** (`~/.local/share/docker/`) — inner Docker daemon's data-root (java-docker variant only); persisted so Testcontainers/Dev Services image pulls (postgres, kafka, ryuk, etc.) survive a relaunch, unlike image-dev's ephemeral inner storage
 - **Shell history** (`~/.bash_history`)
-- **Claude Code credentials** (`~/.claude.json`) — API tokens and onboarding state
+- **Claude Code credentials** (`~/.claude.json`, claude harness) — API tokens and onboarding state
+- **Pi state** (`~/.pi/`, pi harness; `.piproject/.pi`) — sessions, settings (including the persisted `/model` choice), MCP registrations and the tool sheet `agent/APPEND_SYSTEM.md`, regenerated from the image on each launch
 
-Not persisted on purpose: the REA skill under `~/.claude/skills/reverse-engineer-anything` (x86, 68k, android) is re-copied from the image on every launch so it always matches the baked REA version, and REA's own cache/state under `~/.rea` is ephemeral (every analysis session is an ephemeral Ghidra project anyway).
+Not persisted on purpose: the REA skill under `~/.claude/skills/reverse-engineer-anything` (`~/.pi/agent/skills/` under pi) (x86, 68k, android) is re-copied from the image on every launch so it always matches the baked REA version, and REA's own cache/state under `~/.rea` is ephemeral (every analysis session is an ephemeral Ghidra project anyway).
+
+## Pi harness notes
+
+- Pi reaches models through OpenRouter only; see Authentication for the key and `/model`.
+- Pi has no permission layer: it runs every tool call without confirmation, and the OpenRouter key is readable by every process in the container. Use a key with a spending limit.
+- A trusted project's own `.pi/APPEND_SYSTEM.md` replaces the image's tool sheet, and a `serena` entry in the project's `.pi/mcp.json` replaces the registered one; `init-workspace.sh` warns at launch when either exists.
+- Pi also reads a project's `CLAUDE.md` and `AGENTS.md` as context files.
+- REA (x86, 68k, android) and the kicad MCP server register under Pi, but their skills and workflows were written against Claude Code; treat them as best-effort.
+- The x86, 68k, android and java-angular variants put `/opt/node` (Node 24) first on PATH, so Pi runs on Node 24 there and on the apt Node 22 elsewhere. One `.piproject` shared across variants therefore sees mixed Node majors; Pi tolerates this, but native npm dependencies in its state would not.
+- Serena runs with `harness/pi/serena-context.yml` (Serena ships no Pi context) and registers with direct tool exposure.
 
 ## Troubleshooting
 
-**Serena tools don't appear in Claude Code**
-The MCP registration runs on every launch (remove-then-add, so it converges after an image upgrade) but suppresses errors. Under the REPL agent interface Serena exposes only `mcp__serena__serena_repl` and `mcp__serena__initial_instructions`, so a tool list or allowlist that expects per-operation names such as `mcp__serena__find_symbol` shows none of them even when registration succeeded; `/mcp` should list the two REPL tools. If `/mcp` shows Serena as failed, run the commands manually:
-```bash
-claude mcp remove serena
-claude mcp add serena -- serena start-mcp-server --context claude-code --project /workspace
-```
+**Serena tools don't appear in the agent (Claude Code or Pi)**
+The MCP registration runs on every launch (remove-then-add, so it converges after an image upgrade) but suppresses errors. Under the REPL agent interface Serena exposes only `mcp__serena__serena_repl` and `mcp__serena__initial_instructions`, so a tool list or allowlist that expects per-operation names such as `mcp__serena__find_symbol` shows none of them even when registration succeeded; `/mcp` should list the two REPL tools. If `/mcp` shows Serena as failed, run `mcp-reregister` in the container (the same registration pass the entrypoint runs, through the harness hook) and reload the session.
 
 **Indexing is slow or fails on first launch**
 LSP servers have a cold-start issue where their initial startup exceeds Serena's 10-second LSP timeout. The init script retries with 5-second delays between attempts. The number of retries is 3 for the Java-bearing variants (java, java-docker, java-angular) and 2 for every other variant that creates a Serena project. The Java and C/C++ language servers are baked into the image, so no download happens on first index; the Angular LS and other SolidLSP-managed servers still download once into `~/.serena`.
@@ -205,11 +228,11 @@ Requires `/dev/fuse` accessible via the `--device /dev/fuse` flag. If builds are
 Inner daemon storage at `/home/codeuser/.local/share/docker` is in-container only (no host volume mount). Images are discarded on container exit by design. If images persist, a volume was mounted manually — remove it to restore ephemeral behavior.
 
 **java-docker: inner images persist across relaunch**
-Unlike image-dev, java-docker bind-mounts `.claudeproject/docker` to the inner daemon's data-root so Testcontainers/Dev Services image pulls survive a relaunch. The host-side files under `.claudeproject/docker` are owned by subuids (100000+), not your host user, so removing them (e.g. to reclaim disk space or force a clean pull) requires `sudo rm -rf .claudeproject/docker`.
+Unlike image-dev, java-docker bind-mounts `.<harness>project/docker` to the inner daemon's data-root so Testcontainers/Dev Services image pulls survive a relaunch. The host-side files under `.<harness>project/docker` are owned by subuids (100000+), not your host user, so removing them (e.g. to reclaim disk space or force a clean pull) requires `sudo rm -rf .<harness>project/docker`.
 Mirrored in resources/tools/java-docker-notes.md (edit both)
 
 **java-docker: switching storage drivers breaks the persisted data-root**
-If the inner daemon ever falls back between `fuse-overlayfs` and `vfs` (see the fuse-overlayfs entry above), the persisted `.claudeproject/docker` data-root is not portable between storage drivers. Wipe it with `sudo rm -rf .claudeproject/docker` before relaunching under a different driver, then let the daemon repopulate it.
+If the inner daemon ever falls back between `fuse-overlayfs` and `vfs` (see the fuse-overlayfs entry above), the persisted `.<harness>project/docker` data-root is not portable between storage drivers. Wipe it with `sudo rm -rf .<harness>project/docker` before relaunching under a different driver, then let the daemon repopulate it.
 
 **java-docker: cannot reach `mvn quarkus:dev` from the host**
 Quarkus dev mode binds `localhost` inside the container by default, so the host-published port 8080 will not reach it even though `launch.sh` publishes it. Pass the host bind flag explicitly:
@@ -224,7 +247,7 @@ The combined memory footprint of JDT-LS (`-Xmx2G`), the rootless `dockerd` daemo
 This happens if the container was killed with `docker kill` instead of `docker stop`. Re-launch and complete the onboarding flow again, then exit normally or use `docker stop`.
 
 **Config clone fails on first launch (container exits)**
-The container needs to reach `github.com` to clone configuration on first launch. If the clone fails, the container exits. Configure Docker's proxy settings or pre-populate `.claudeproject/.claude/` with your config files before launching.
+Under the claude harness the container needs to reach `github.com` to clone configuration on first launch. If the clone fails, the container exits. Configure Docker's proxy settings or pre-populate `.claudeproject/.claude/` with your config files before launching.
 
 **init-workspace.sh failure policy**
 Config copies (tool sheet, `serena_config.yml`) and the first claude-config clone are fatal: the container exits rather than present a shell that misrepresents the image. Serena project creation, indexing, MCP registration and config refresh warn and the shell still starts.
@@ -239,7 +262,7 @@ The sheet and the Dockerfile disagree: the message names the binary or the unset
 The image predates the concat+check RUN, or a variant Dockerfile lost its sheet COPY. Rebuild with `./build.sh`.
 
 **Agents do not mention container tools**
-Check `/memory` for the `@claude-env.md` import. Run `check-tools.sh ~/.claude/claude-env.md` in the container to verify the sheet is self-consistent. A missing import usually means the `~/.claude` checkout predates the claude-config hook commit — run `git pull`.
+Check `/memory` for the `@claude-env.md` import. Run `check-tools.sh /usr/local/share/claude-env/claude-env.md` in the container to verify the sheet is self-consistent. A missing import usually means the `~/.claude` checkout predates the claude-config hook commit — run `git pull`.
 
 **--raw-io: port I/O still fails with "Operation not permitted"**
 Check in this order:
@@ -309,25 +332,18 @@ The KiCAD-MCP-Server has two backends: SWIG (`import pcbnew`, edits `.kicad_pcb`
 Mirrored in resources/tools/kicad-notes.md (edit both)
 
 **kicad: MCP tools don't appear / `No module named 'pcbnew'`**
-The MCP's Python backend imports `pcbnew` from the system `kicad` package (`/usr/lib/python3/dist-packages`). The MCP venv at `/opt/kicad-mcp/.venv` is created with `--system-site-packages` so it inherits those bindings, and registration points the Node layer at that interpreter via `KICAD_PYTHON`. The image build asserts `import pcbnew` succeeds, so a runtime failure usually means the registration env was lost — re-register manually:
-```bash
-claude mcp add kicad \
-  -e KICAD_PYTHON=/opt/kicad-mcp/.venv/bin/python \
-  -e KICAD_BACKEND=swig \
-  -e FREEROUTING_JAR=/opt/freerouting/freerouting.jar \
-  -- node /opt/kicad-mcp/dist/index.js
-```
+The MCP's Python backend imports `pcbnew` from the system `kicad` package (`/usr/lib/python3/dist-packages`). The MCP venv at `/opt/kicad-mcp/.venv` is created with `--system-site-packages` so it inherits those bindings, and registration points the Node layer at that interpreter via `KICAD_PYTHON`. The image build asserts `import pcbnew` succeeds, so a runtime failure usually means the registration env was lost — re-register with `mcp-reregister` and reload the session.
 
 **kicad: libraries**
 The global `sym-lib-table` and `fp-lib-table` are the stock KiCad templates, baked into `~/.config/kicad/<major.minor>/`. kicad-cli writes `fp-lib-table` on first run but never `sym-lib-table`, and `~/.config` is not bind-mounted, so both tables are baked; the directory name follows `kicad-cli version`, so a KiCad upgrade keeps them where KiCad reads them. A project-local footprint library needs a project `fp-lib-table` with `${KIPRJMOD}` URIs.
 Mirrored in resources/tools/kicad-notes.md (edit both)
 
 **kicad: renders and 3D models**
-`kicad-cli pcb render` draws a bare board until `kicad-3dmodels <board>` has fetched the models. Models persist in `.claudeproject/kicad-3dmodels`. Run it explicitly before a render: no kicad-cli wrapper and no launch-time fetch calls it, because the 361 MB download is needed only by boards with missing stock models and a launch cannot know which board will be rendered. kicad-packages3d is 4.77 GB installed and a baked subset (about 1.1 GB) still misses the next board's connector, so the helper extracts only the files a board references (kilobytes) into `/usr/share/kicad/3dmodels`, persisted per project. The first fetch needs network, downloads the `.deb` into `/tmp` and runs `sudo apt-get update` when no apt lists exist. `${KIPRJMOD}` and absolute references are skipped as project-local; `${KISYS3DMOD}` and `.wrl` references from older boards count as stock. A model the helper lists as 'unresolved (not in kicad-packages3d <version>)' is absent from the kicad-packages3d version apt serves (renamed or dropped upstream between footprint and package versions): that part renders bare; the fix is a project-local model referenced through `${KIPRJMOD}`.
+`kicad-cli pcb render` draws a bare board until `kicad-3dmodels <board>` has fetched the models. Models persist in `.<harness>project/kicad-3dmodels`. Run it explicitly before a render: no kicad-cli wrapper and no launch-time fetch calls it, because the 361 MB download is needed only by boards with missing stock models and a launch cannot know which board will be rendered. kicad-packages3d is 4.77 GB installed and a baked subset (about 1.1 GB) still misses the next board's connector, so the helper extracts only the files a board references (kilobytes) into `/usr/share/kicad/3dmodels`, persisted per project. The first fetch needs network, downloads the `.deb` into `/tmp` and runs `sudo apt-get update` when no apt lists exist. `${KIPRJMOD}` and absolute references are skipped as project-local; `${KISYS3DMOD}` and `.wrl` references from older boards count as stock. A model the helper lists as 'unresolved (not in kicad-packages3d <version>)' is absent from the kicad-packages3d version apt serves (renamed or dropped upstream between footprint and package versions): that part renders bare; the fix is a project-local model referenced through `${KIPRJMOD}`.
 Mirrored in resources/tools/kicad-notes.md (edit both)
 
 **kicad: JLCPCB parts database**
-Empty until the MCP tool `download_jlcpcb_database` runs (download about 436 MB; converted `jlcpcb_parts.db` measures 436 MB, 607,566 parts). It lives in `~/.local/share/kicad-mcp/jlcpcb_parts.db`, bind-mounted per project from `.claudeproject/kicad-mcp`. It is never baked and no start-up job refreshes it: stock figures are as of the catalog date, so a copy frozen at build time would present old stock as live, which misleads purchasing. Freshness is the agent's check: run `get_jlcpcb_database_stats` first and refresh with `force=true` when the catalog is older than a week. Web search is the fallback when the database is absent.
+Empty until the MCP tool `download_jlcpcb_database` runs (download about 436 MB; converted `jlcpcb_parts.db` measures 436 MB, 607,566 parts). It lives in `~/.local/share/kicad-mcp/jlcpcb_parts.db`, bind-mounted per project from `.<harness>project/kicad-mcp`. It is never baked and no start-up job refreshes it: stock figures are as of the catalog date, so a copy frozen at build time would present old stock as live, which misleads purchasing. Freshness is the agent's check: run `get_jlcpcb_database_stats` first and refresh with `force=true` when the catalog is older than a week. Web search is the fallback when the database is absent.
 Mirrored in resources/tools/kicad-notes.md (edit both)
 
 **kicad: autorouting details**
@@ -344,13 +360,7 @@ After `BOARD.Remove(item)`, a later `pcbnew.LoadBoard()` in the same process ret
 Mirrored in resources/tools/kicad-notes.md (edit both)
 
 **x86 / 68k / android: REA tools don't appear in Claude Code**
-`init-workspace.sh` registers the `rea` MCP server on every launch (remove-then-add, so a changed env block converges after an image upgrade) and copies REA's bundled `reverse-engineer-anything` skill from `/opt/rea` into `~/.claude/skills`, next to the claude-config skills. The copy is untracked in that checkout (claude-config's allowlist `.gitignore` negates `skills/**`, and a `.gitignore` negation outranks `.git/info/exclude`, so only a `skills/reverse-engineer-anything/` line in claude-config's own `.gitignore` would hide it from `git status`); `git pull --rebase` only touches tracked paths and never conflicts with it. If `/mcp` shows `rea` as failed, re-register manually:
-```bash
-claude mcp remove rea
-claude mcp add rea -e GHIDRA_INSTALL_DIR=/opt/ghidra -e REA_MCP_INPUT_SCHEMA_PROFILE=compact -- rea mcp
-# android adds the provider paths:
-claude mcp add rea -e GHIDRA_INSTALL_DIR=/opt/ghidra -e REA_JADX_MCP_JAR=/opt/jadx-mcp/jadx-headless-mcp.jar -e REA_APKTOOL_COMMAND=/usr/local/bin/apktool -e REA_ADB_PATH=/opt/android-sdk/platform-tools/adb -e REA_MITMDUMP_COMMAND=/opt/mitmproxy/.venv/bin/mitmdump -e REA_MCP_INPUT_SCHEMA_PROFILE=compact -- rea mcp
-```
+`init-workspace.sh` registers the `rea` MCP server on every launch (remove-then-add, so a changed env block converges after an image upgrade) and copies REA's bundled `reverse-engineer-anything` skill from `/opt/rea` into `~/.claude/skills`, next to the claude-config skills. The copy is untracked in that checkout (claude-config's allowlist `.gitignore` negates `skills/**`, and a `.gitignore` negation outranks `.git/info/exclude`, so only a `skills/reverse-engineer-anything/` line in claude-config's own `.gitignore` would hide it from `git status`); `git pull --rebase` only touches tracked paths and never conflicts with it. If `/mcp` shows `rea` as failed, run `mcp-reregister` (it registers the variant's env block, including android's provider paths) and reload the session.
 `rea doctor --provider ghidra --json` validates the Ghidra (12.2 or a later 12.x) + JDK pairing REA admits; `rea mcp doctor --json` starts the stdio server and checks its ~270-tool catalog. The compact input-schema profile is REA's own recommendation for Claude Code. `rea update` is unsupported inside the image (root-owned prefix); bump `REA_VERSION` in docker-compose.yml instead. REA runs on the Node at `/opt/node` (`REA_NODE_VERSION`), which PATH puts ahead of the apt `/usr/bin/node`; REA exits at startup on the apt Node, so `/usr/local/bin/rea` is a wrapper that prepends `/opt/node/bin` and works from any PATH (sudo, an MCP entry). A Node version message from REA means it was started some other way, e.g. through `/opt/rea/bin/rea` directly. `sudo npm` resolves the apt npm; use `sudo /opt/node/bin/npm`.
 Mirrored in resources/tools/rea-notes.md (edit both)
 
@@ -429,7 +439,7 @@ apt's `avr-gcc` (14.2) sits on PATH for bare-metal projects and ELF inspection (
 Mirrored in resources/tools/arduino-notes.md (edit both)
 
 **android: host adb server and relay**
-The container has no devices and no privileges; `adb` and Frida reach devices through the host's adb server via a socat relay `127.0.0.1:5037` -> `$ADB_HOST_SERVER` (default `host.docker.internal:5037`, overridable in the host shell or `.env`) started by `init-workspace.sh`. On the host run `adb kill-server; adb -L tcp:<docker0-ip>:5037 server nodaemon &` (docker0 IP from `ip -4 addr show docker0`, usually 172.17.0.1); `adb -a` also works but binds every interface and needs a firewall rule. A server bound to docker0 is reachable, unauthenticated, from every container on the default bridge and from local processes, so start it only for dynamic sessions and `adb kill-server` afterwards; an optional host firewall rule can limit tcp/5037 on docker0. If the host server is down or not bound to the docker0 IP, socat still accepts locally and closes after its upstream connect fails, so `adb devices` shows a connection/protocol error instead of "daemon not running". Check `ss -ltn | grep 5037` on the host, `echo $ADB_HOST_SERVER` and `getent hosts host.docker.internal` in the container, and `.claudeproject/adb-relay.log`.
+The container has no devices and no privileges; `adb` and Frida reach devices through the host's adb server via a socat relay `127.0.0.1:5037` -> `$ADB_HOST_SERVER` (default `host.docker.internal:5037`, overridable in the host shell or `.env`) started by `init-workspace.sh`. On the host run `adb kill-server; adb -L tcp:<docker0-ip>:5037 server nodaemon &` (docker0 IP from `ip -4 addr show docker0`, usually 172.17.0.1); `adb -a` also works but binds every interface and needs a firewall rule. A server bound to docker0 is reachable, unauthenticated, from every container on the default bridge and from local processes, so start it only for dynamic sessions and `adb kill-server` afterwards; an optional host firewall rule can limit tcp/5037 on docker0. If the host server is down or not bound to the docker0 IP, socat still accepts locally and closes after its upstream connect fails, so `adb devices` shows a connection/protocol error instead of "daemon not running". Check `ss -ltn | grep 5037` on the host, `echo $ADB_HOST_SERVER` and `getent hosts host.docker.internal` in the container, and `.<harness>project/adb-relay.log`.
 socat dials the host server per connection, so the relay starts cleanly even when the host server is down. The relay exists because Frida's adb client ignores `ADB_SERVER_SOCKET` and dials 127.0.0.1:5037, so setting that variable alone would leave Frida without a device path.
 Mirrored in resources/tools/android-notes.md (edit both)
 
@@ -438,7 +448,7 @@ Push `/opt/frida-server/frida-server-17.23.2-android-{arm64,x86_64}` to `/data/l
 Mirrored in resources/tools/android-notes.md (edit both)
 
 **android: blutter first run, Il2CppDumper and JADX timeouts**
-blutter's first run per Dart version clones and builds the Dart SDK (network, several minutes) into `.claudeproject/blutter`; later runs reuse it. `il2cppdumper` runs the net7 release on .NET 10 through `DOTNET_ROLL_FORWARD=Major`. JADX operations have a 120 s deadline by default; `REA_JADX_OPERATION_TIMEOUT_MS` and `REA_JADX_HEAP_MIB` raise it through the registration env.
+blutter's first run per Dart version clones and builds the Dart SDK (network, several minutes) into `.<harness>project/blutter`; later runs reuse it. `il2cppdumper` runs the net7 release on .NET 10 through `DOTNET_ROLL_FORWARD=Major`. JADX operations have a 120 s deadline by default; `REA_JADX_OPERATION_TIMEOUT_MS` and `REA_JADX_HEAP_MIB` raise it through the registration env.
 Mirrored in resources/tools/android-notes.md (edit both)
 
 ## Architecture
@@ -448,14 +458,15 @@ For contributors and maintainers — details on how the container works internal
 ### Key Directories
 
 - `/workspace` — mounted host project directory
-- `/workspace/.claudeproject/` — persisted configs, auth tokens, Maven cache (gitignored)
+- `/workspace/.<harness>project/` — persisted configs, auth tokens, Maven cache (gitignored); `.claudeproject/` for claude, `.piproject/` for pi
+- `harness/<name>/` (repository) — one directory per harness: `Dockerfile`, `container.sh`, `host.sh` and harness-owned files (see Harness layout)
 - `/home/codeuser/serena/` — Serena installation (git clone pinned to `SERENA_VERSION` in `Dockerfile.base` + uv venv on `PATH`)
-- `/home/codeuser/.serena/` — `$SERENA_HOME`: Serena config, logs, downloaded language servers and global memories; bind-mounted from `.claudeproject/.serena`
+- `/home/codeuser/.serena/` — `$SERENA_HOME`: Serena config, logs, downloaded language servers and global memories; bind-mounted from `.<harness>project/.serena`
 - `/opt/cli-tools/.venv/` — isolated Python venv for CLI tools (httpie, yq, csvkit, litecli, pgcli, trafilatura); separate from Serena's venv to avoid dependency conflicts
 - `/opt/jdtls/` — Eclipse JDT Language Server installation (java, java-docker and java-angular variants)
 - `/opt/lombok/lombok.jar` — Lombok agent that JDT-LS loads (java, java-docker and java-angular variants)
 - `/opt/java/openjdk/` - JDK installation (`$JAVA_HOME`; java, java-docker, java-angular, x86, snes, 68k, kicad and android variants), installed by `resources/snippets/shared/install-jdk.sh`
-- `/usr/share/kicad/3dmodels` — stock 3D models extracted on demand by `/usr/local/bin/kicad-3dmodels`, codeuser-owned, bind-mounted from `.claudeproject/kicad-3dmodels` (kicad variant)
+- `/usr/share/kicad/3dmodels` — stock 3D models extracted on demand by `/usr/local/bin/kicad-3dmodels`, codeuser-owned, bind-mounted from `.<harness>project/kicad-3dmodels` (kicad variant)
 - `~/.config/kicad/<major.minor>/` — stock `sym-lib-table` and `fp-lib-table` baked from `/usr/share/kicad/template` at build, named after the installed KiCad (kicad variant)
 - `/opt/node/` — variant-local Node 24 LTS, root-owned, PATH-shadows the base image's apt Node (java-angular for the Angular CLI; x86, 68k and android for REA; all four installed by `resources/snippets/shared/install-node.sh`)
 - `/opt/ghidra/` — Ghidra installation (`$GHIDRA_INSTALL_DIR` in x86, 68k and android; x86, snes, 68k and android variants), installed by `resources/snippets/shared/install-ghidra.sh` from the `x-ghidra-toolchain` pins in docker-compose.yml
@@ -472,15 +483,45 @@ For contributors and maintainers — details on how the container works internal
 - `/usr/local/bin/{kmod-nodes,kmod-compdb}` — helpers from `resources/snippets/c-kmod/`: recreate the capture card's device nodes after a module reload, and write clangd's compile database from kbuild's records (c-kmod variant)
 - `/lib/modules/<release>`, `/usr/src/linux-headers-*` — the host's kernel headers, bind-mounted read-only by `launch.sh` (c-kmod variant; not part of the image)
 - `/opt/arduino15/` — arduino-cli data dir with the pinned arduino:avr core (`$ARDUINO_DIRECTORIES_DATA`; arduino variant)
-- `/usr/local/share/claude-env/` — immutable config templates baked into image
+- `/usr/local/share/claude-env/` — immutable config templates baked into image, including `variant.sh` (variant case table and MCP registration functions) and `harness.sh` (the harness's `container.sh`)
+- `/usr/local/bin/mcp-reregister` — re-runs the registration pass of `init-workspace.sh` through the harness hooks
 - `/usr/local/share/claude-env/tools/` — per-variant tool sheets, concatenated at build time into `claude-env.md`
+
+### Harness layout
+
+A harness is the agent CLI in the container. Image names derive from the directory name: `agent-env-common` (no harness) -> `<name>-env-base` -> `<name>-env-<variant>`; the state folder is `.<name>project/`. Each `harness/<name>/` holds:
+
+- `Dockerfile`: `FROM agent-env-common`, installs the CLI, stages `container.sh` as `/usr/local/share/claude-env/harness.sh`, sets `ENV HARNESS=<name> HARNESS_CMD=<binary>`.
+- `container.sh`: container hooks, sourced by `init-workspace.sh` and `mcp-reregister`. Functions only, nothing runs at source time.
+  - `harness_provision`: config setup and tool-sheet delivery; runs in the main shell and may `exit 1`.
+  - `harness_mcp_register <name> <direct|deferred> [K=V ...] -- <cmd...>`: registers one MCP server.
+  - `harness_install_skill <dir>`: copies a bundled skill into the harness's skills directory.
+  - `harness_serena_context`: prints the value for `serena start-mcp-server --context`.
+  - `harness_start_hint`: prints the command that starts a session.
+- `host.sh`: host hooks, sourced by `launch.sh`.
+  - `harness_host_forward_names`: variable names forwarded into the container as `-e NAME` (shell values win over `.env`).
+  - `harness_host_prepare`: pre-creates state-folder directories the mounts need.
+  - `harness_host_args`: appends mounts and variables to `HARNESS_ARGS`.
+- Harness-owned files: claude has `managed-settings.json` and `.bash_aliases`; pi has `serena-context.yml`.
+
+`resources/scripts/variant.sh` (sourced, never executed) holds the variant case table and the registration functions that call the harness hooks; `resources/scripts/mcp-reregister.sh` runs the same pass on demand. Details of the hook contracts are in `harness/README.md`.
+
+#### Adding a harness
+
+1. `harness/<name>/Dockerfile`: `FROM agent-env-common:${BASE_TAG}`; install the CLI; stage `container.sh` as `/usr/local/share/claude-env/harness.sh`; `ENV HARNESS=<name> HARNESS_CMD=<binary>`; run `$HARNESS_CMD --version` (before removing any state it creates); keep the `trafilatura-ua.sh` lines last.
+2. `harness/<name>/container.sh` with the five hooks above.
+3. `harness/<name>/host.sh` with the three hooks above.
+4. `.gitignore`: add `.<name>project/`.
+5. Hand-kept docs: the `harness/CLAUDE.md` row, the root `CLAUDE.md` harness row and available-harnesses line, and the harness references in this README (intro, authentication, persistence).
+
+Variant Dockerfiles, tool sheets and notes need no change: they build FROM `${HARNESS}-env-base` through the `BASE_IMAGE` arg, and `build.sh`/`launch.sh` discover the harness from the `harness/<name>/` directory.
 
 ### Container Lifecycle
 
-1. **Build time** (`Dockerfile.base` + `Dockerfile.<variant>`): Base image installs shared infrastructure; variant image adds domain toolchain and copies variant-specific Serena config. `VARIANT` env var is baked in. The last `RUN` concatenates `resources/tools/base.md` with the variant's tool sheet into `/usr/local/share/claude-env/claude-env.md` and runs `check-tools.sh` against it, failing the build on a mismatch.
+1. **Build time** (`Dockerfile.base`, `harness/<name>/Dockerfile`, `Dockerfile.<variant>`): `agent-env-common` installs shared infrastructure and no harness; the harness image adds the agent CLI, its hook file and `ENV HARNESS` / `HARNESS_CMD`; the variant image adds domain toolchain and copies variant-specific Serena config. `VARIANT` env var is baked in. The last `RUN` concatenates `resources/tools/base.md` with the variant's tool sheet into `/usr/local/share/claude-env/claude-env.md` and runs `check-tools.sh` against it, failing the build on a mismatch.
    - **image-dev / java-docker exception**: `start-dockerd.sh` replaces `init-workspace.sh` as the ENTRYPOINT, shared by both variants. It starts `dockerd-rootless.sh` as codeuser with its output redirected to `/run/user/<uid>/dockerd.log`, polls until the daemon is ready, then execs `init-workspace.sh` to complete the standard init flow.
-2. **Runtime entry** (`resources/scripts/init-workspace.sh`): The ENTRYPOINT script provisions bind-mounted directories, clones/updates Claude config, copies the staged tool sheet to `~/.claude/claude-env.md` (aborting the launch if the image has none), copies Serena config templates, auto-detects project language, indexes via Serena, and registers the MCP server.
-3. **Interactive session**: Drops into bash; user runs `claude` to start AI-assisted coding.
+2. **Runtime entry** (`resources/scripts/init-workspace.sh`): The ENTRYPOINT script sources `harness.sh` and `variant.sh`, derives `PERSIST_DIR` from `HARNESS`, runs `harness_provision` (claude: clones/updates claude-config and copies the staged tool sheet to `~/.claude/claude-env.md`; pi: copies it to `~/.pi/agent/APPEND_SYSTEM.md`; either aborts the launch if the image has no sheet), copies Serena config templates, auto-detects project language, indexes via Serena, and registers the MCP server.
+3. **Interactive session**: Drops into bash; user runs `claude` (or `pi`) to start AI-assisted coding.
 
 **java-docker startup and Testcontainers path** — the DinD exception above, extended with the Quarkus/Testcontainers path a `mvn test` takes once the container is running:
 
@@ -508,26 +549,26 @@ interactive bash  -->  mvn quarkus:dev / mvn test
                     pulls postgres/kafka/ryuk into /home/codeuser/.local/share/docker
                               |
                               v
-                    bind-mounted to host .claudeproject/docker --> image pulls survive relaunch
+                    bind-mounted to host .<harness>project/docker --> image pulls survive relaunch
 ```
 
 Host reachability is asymmetric: Testcontainers/Dev Services talk to the daemon over `DOCKER_HOST` and reach inner container ports over the dev container's own loopback, so no port publishing is needed for them. `mvn quarkus:dev` and an attached debugger are the only consumers of the host-published `8080`/`5005` ports (see Troubleshooting above).
 
 ### Persistence Implementation
 
-`launch.sh` pre-creates `.claudeproject/.claude`, `.claudeproject/.serena` on the host and bind-mounts them to their `~/` counterparts, so changes inside the container persist directly to the host. `.m2` is mounted for the java, java-docker and java-angular variants, and `.claudeproject/Arduino` bind-mounts to `~/Arduino` for the arduino variant. java-docker additionally bind-mounts `.claudeproject/docker` to the inner Docker daemon's data-root (`~/.local/share/docker`), so pulled images persist across relaunches instead of being discarded like image-dev's ephemeral inner storage. The kicad variant bind-mounts `.claudeproject/kicad-3dmodels` to `/usr/share/kicad/3dmodels` and `.claudeproject/kicad-mcp` to `~/.local/share/kicad-mcp`.
+`launch.sh` pre-creates `.<harness>project/.serena` and the harness's own directory (`harness_host_prepare`: `.claude` for claude, `.pi` for pi) on the host and bind-mounts them to their `~/` counterparts, so changes inside the container persist directly to the host. `.m2` is mounted for the java, java-docker and java-angular variants, and `.<harness>project/Arduino` bind-mounts to `~/Arduino` for the arduino variant. java-docker additionally bind-mounts `.<harness>project/docker` to the inner Docker daemon's data-root (`~/.local/share/docker`), so pulled images persist across relaunches instead of being discarded like image-dev's ephemeral inner storage. The kicad variant bind-mounts `.<harness>project/kicad-3dmodels` to `/usr/share/kicad/3dmodels` and `.<harness>project/kicad-mcp` to `~/.local/share/kicad-mcp`.
 
-`.claude.json` uses two-mode persistence:
+Under the claude harness `.claude.json` uses two-mode persistence (pi persists everything under the `.pi` mount):
 - **Consecutive launch:** `launch.sh` detects `"hasCompletedOnboarding": true` in `.claudeproject/.claude.json` and bind-mounts it to `~/.claude.json`. `launch.sh` makes this first-vs-consecutive decision once and passes it to the container as `CLAUDE_JSON_MOUNTED`, which `init-workspace.sh` uses instead of inspecting the file itself.
 - **First launch:** `CLAUDE_JSON_MOUNTED=false` (or unset). An EXIT trap armed by `init-workspace.sh` copies `~/.claude.json` to `.claudeproject/.claude.json` when the session ends.
 
 ### Configuration
 
 - **Serena config templates**: `resources/config/serena_config.java.yml` (java, java-docker, java-angular; upstream JDT-LS settings), `serena_config.cpp.yml` (c, c-pico, c-kmod, arduino; clangd via `ls_path`), `serena_config.auto.yml` (every other variant). `init-workspace.sh` copies the variant's template to `~/.serena/serena_config.yml` on every launch, so template changes ship with the image
-- **Claude config**: Pulled from `github.com/largomodo/claude-config` (fork of `solatis/claude-config`)
+- **Claude config** (claude harness): Pulled from `github.com/largomodo/claude-config` (fork of `solatis/claude-config`)
 - **REA MCP server and skill** (x86, 68k, android): `init-workspace.sh` registers `rea mcp` with the image ENV variables named by `REA_MCP_ENV_VARS` in the variant case table (`GHIDRA_INSTALL_DIR` for x86 and 68k; android adds the four `REA_*` provider paths) and `REA_MCP_INPUT_SCHEMA_PROFILE=compact` (remove-then-add on every launch, like Serena) and copies REA's bundled `reverse-engineer-anything` skill from `/opt/rea` into `~/.claude/skills`, next to the claude-config skills. The skill is not added to claude-config: that repository must stay mergeable with upstream and the copy must track the REA version baked into the image, so it is refreshed per launch and left untracked in the checkout (`git pull --rebase` never touches it; claude-config's allowlist `.gitignore` shows it under `git status` until that repository ignores `skills/reverse-engineer-anything/` itself). See Troubleshooting "x86 / 68k: REA tools don't appear"
-- **Claude managed settings**: `resources/config/managed-settings.json` is copied to `/etc/claude-code/managed-settings.json` in the base image. Claude Code reads this path on every startup and it outranks user/project/local settings, so these defaults apply to every variant and every mounted project regardless of the persisted `~/.claude/settings.json`. Currently: Artifact tool disabled (`enableArtifact: false` plus a `permissions.deny` rule for `Artifact`), the built-in WebFetch tool denied (`permissions.deny` rule for `WebFetch`; page fetching goes through `trafilatura` from the cli-tools venv instead, so the session receives locally extracted page text rather than a summary produced by a second model), the claude.ai session link omitted from commits (`attribution.sessionUrl: false`), and the classic terminal renderer selected (`tui: default`; the fullscreen renderer captures the mouse, which breaks native text selection, and because managed settings win, `/tui fullscreen` inside a session does not stick). WebSearch is unaffected. Verify inside a session with `/status` (the `Setting sources` line names the managed file).
-- **Tool sheets**: `resources/tools/base.md` + `resources/tools/<variant>.md` are concatenated at build time and checked by `check-tools.sh`; `init-workspace.sh` copies the result to `~/.claude/claude-env.md` on every launch, capped at 400/400/800 tokens (base/variant/concatenated, measured with tiktoken cl100k_base). claude-config's root `CLAUDE.md` imports it with `@claude-env.md`, so claude-env owns the tool content and claude-config owns only the import hook.
+- **Claude managed settings** (claude harness): `harness/claude/managed-settings.json` is copied to `/etc/claude-code/managed-settings.json` in the claude-env-base image. Claude Code reads this path on every startup and it outranks user/project/local settings, so these defaults apply to every variant and every mounted project regardless of the persisted `~/.claude/settings.json`. Currently: Artifact tool disabled (`enableArtifact: false` plus a `permissions.deny` rule for `Artifact`), the built-in WebFetch tool denied (`permissions.deny` rule for `WebFetch`; page fetching goes through `trafilatura` from the cli-tools venv instead, so the session receives locally extracted page text rather than a summary produced by a second model), the claude.ai session link omitted from commits (`attribution.sessionUrl: false`), and the classic terminal renderer selected (`tui: default`; the fullscreen renderer captures the mouse, which breaks native text selection, and because managed settings win, `/tui fullscreen` inside a session does not stick). WebSearch is unaffected. Verify inside a session with `/status` (the `Setting sources` line names the managed file).
+- **Tool sheets**: `resources/tools/base.md` + `resources/tools/<variant>.md` are concatenated at build time and checked by `check-tools.sh`; `harness_provision` copies the result to the harness's session-context location on every launch (claude: `~/.claude/claude-env.md`; pi: `~/.pi/agent/APPEND_SYSTEM.md`), capped at 400/400/800 tokens (base/variant/concatenated, measured with tiktoken cl100k_base). claude-config's root `CLAUDE.md` imports it with `@claude-env.md`, so claude-env owns the tool content and claude-config owns only the import hook.
   `check-tools.sh` enforces the 400/400/800 caps at build time with the tiktoken encoding baked by `Dockerfile.base`; a sheet that grows past its cap fails the build. The tiktoken command in resources/tools/README.md measures a sheet while editing.
 
 ### CLI Tool Tiers
@@ -547,4 +588,5 @@ These are installed in a dedicated venv separate from Serena's `~/serena/.venv` 
 ## External References
 
 *   **[largomodo/claude-config](https://github.com/largomodo/claude-config)** — Claude Code settings and prompts (forked from [solatis/claude-config](https://github.com/solatis/claude-config))
+*   **[Pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)** — the `pi` harness CLI, pinned by `PI_VERSION` in `harness/pi/Dockerfile`
 *   **[oraios/serena](https://github.com/oraios/serena)** — Serena coding agent, pinned by the `SERENA_VERSION` build arg in `Dockerfile.base`; licensed GPL-3.0-or-later for the Serena application and MIT for SolidLSP; the image runs it unmodified

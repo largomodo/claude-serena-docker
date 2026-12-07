@@ -1,6 +1,7 @@
 # Dockerfile.base -- shared infrastructure layer for all claude-env variants.
-# Builds claude-env-base:<tag>. Variant Dockerfiles (Dockerfile.<variant>)
-# FROM this image and add domain-specific toolchains.
+# Builds agent-env-common:<tag>, the harness-free layer under every
+# <harness>-env-base image (harness/<name>/Dockerfile). Variant Dockerfiles
+# (Dockerfile.<variant>) FROM the harness base and add domain-specific toolchains.
 FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -86,7 +87,7 @@ RUN if [ "${USER_UID}" = "1000" ]; then \
 RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
 
 # Isolated venv keeps cli-tools dependencies separate from Serena to prevent conflicts.
-# trafilatura replaces the built-in WebFetch tool (denied in managed-settings.json):
+# trafilatura replaces the built-in WebFetch tool (denied by the harness settings, e.g. harness/claude/managed-settings.json):
 # `trafilatura -u <url> --markdown` extracts main text locally with no summarizing model.
 # Unpinned on purpose: every build takes the latest release; trafilatura-ua.sh (further
 # down) patches one line of it and fails the build loudly if that line ever moves.
@@ -107,11 +108,6 @@ WORKDIR /home/codeuser
 
 # cli-tools/.venv/bin listed first so CLI tool binaries shadow conflicting names.
 ENV PATH="/opt/cli-tools/.venv/bin:/home/codeuser/.local/bin:/home/codeuser/.cargo/bin:${PATH}"
-
-RUN curl -fsSL https://claude.ai/install.sh | bash
-ENV DISABLE_AUTOUPDATER=1
-
-RUN rm -f /home/codeuser/.claude.json
 
 # Serena is cloned into a venv (not `uv tool install`) because the PATH
 # entry below makes python3/python resolve to Serena's venv, which
@@ -134,27 +130,24 @@ USER root
 RUN mkdir -p /usr/local/share/claude-env
 
 # Serena config is staged here; each variant Dockerfile COPYs its own variant-specific config at build time.
-COPY resources/config/.bash_aliases /usr/local/share/claude-env/.bash_aliases
+# variant.sh (the variant case table and the MCP registration functions) and
+# mcp-reregister are shared by init-workspace.sh and the harness hooks, so they
+# live in the common image; the harness hook file (harness.sh) is staged by
+# each harness Dockerfile.
+COPY --chown=codeuser:codeuser resources/scripts/variant.sh /usr/local/share/claude-env/variant.sh
+COPY resources/scripts/mcp-reregister.sh /usr/local/bin/mcp-reregister
+RUN chmod +x /usr/local/bin/mcp-reregister
 
 RUN chown -R codeuser:codeuser /usr/local/share/claude-env
 
-# Managed settings: Claude Code reads /etc/claude-code/managed-settings.json
-# on every startup (built-in Linux path, nothing to enable). It outranks the
-# user settings.json in the bind-mounted ~/.claude, so these defaults hold
-# regardless of what the persisted config or /config toggles contain.
-COPY resources/config/managed-settings.json /etc/claude-code/managed-settings.json
-RUN chmod 644 /etc/claude-code/managed-settings.json
-
-# trafilatura default user agent: current Chrome major, looked up at build time
-# and written into the installed package (one line of downloads.py plus the
-# USER_AGENTS option in settings.cfg; see the script header for why the config
-# file alone is not enough). TRAFILATURA_UA_REFRESH is a cache-buster (build.sh
-# passes the epoch) so this layer re-runs on every build; it sits this late so
-# nothing expensive follows it. TRAFILATURA_UA_PATCH=skip builds without the
-# patch if upstream changes the line before this script is updated.
+# trafilatura-ua.sh is only COPYed here: each harness Dockerfile runs it as its
+# last step. The step re-runs on every build (build.sh passes the epoch as the
+# cache-buster), so running it in this image would give it a new ID every build
+# and invalidate every harness layer above it. A COPY layer is keyed on file
+# content, so it does not bust the cache.
 COPY resources/scripts/trafilatura-ua.sh /usr/local/bin/trafilatura-ua.sh
 # check-tools.sh stays in the final image: every variant build and
-# the runtime diagnostic `check-tools.sh ~/.claude/claude-env.md` call it.
+# the runtime diagnostic `check-tools.sh /usr/local/share/claude-env/claude-env.md` call it.
 COPY resources/scripts/check-tools.sh /usr/local/bin/check-tools.sh
 RUN chmod +x /usr/local/bin/check-tools.sh
 # base.md is the toolchain index imported into every agent session; the
@@ -164,14 +157,9 @@ COPY --chown=codeuser:codeuser resources/tools/base.md /usr/local/share/claude-e
 # curl with the same Chrome UA, then the newest Internet Archive snapshot, with
 # a status line naming the stage that succeeded and the snapshot date.
 COPY resources/scripts/web-fetch.sh /usr/local/bin/web-fetch.sh
-ARG TRAFILATURA_UA_REFRESH=0
-ARG TRAFILATURA_UA_PATCH=
-RUN TRAFILATURA_UA_PATCH="${TRAFILATURA_UA_PATCH}" /usr/local/bin/trafilatura-ua.sh /opt/cli-tools/.venv/bin/python
 
 USER codeuser
-RUN cp /usr/local/share/claude-env/.bash_aliases /home/codeuser/.bash_aliases
-
-RUN rm -rf /home/codeuser/.serena /home/codeuser/.claude
+RUN rm -rf /home/codeuser/.serena
 
 WORKDIR /home/codeuser
 
@@ -186,7 +174,7 @@ WORKDIR /workspace
 
 ENV PATH="/home/codeuser/serena/.venv/bin:${PATH}"
 # Serena resolves serena_config.yml, logs, language_servers/static and global
-# memories from SERENA_HOME. launch.sh bind-mounts .claudeproject/.serena onto
+# memories from SERENA_HOME. launch.sh bind-mounts <state folder>/.serena (.<harness>project) onto
 # this path, so everything Serena writes persists on the host. The install
 # clone at /home/codeuser/serena needs no variable: its .venv/bin is on PATH.
 ENV SERENA_HOME="/home/codeuser/.serena"
@@ -198,7 +186,7 @@ ENV PYTHONUNBUFFERED=1
 RUN TIKTOKEN_CACHE_DIR=/usr/local/share/claude-env/tiktoken \
     python3 -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
 
-# The sheet is imported into every agent session via ~/.claude/claude-env.md;
+# The sheet is delivered to every agent session by the harness hook;
 # this check fails the build when the sheet and the image disagree, or when
 # the sheet exceeds its token budget. Must
 # stay the last RUN, after USER codeuser and after every ENV line, so the

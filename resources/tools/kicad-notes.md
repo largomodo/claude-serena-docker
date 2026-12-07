@@ -1,8 +1,8 @@
 # kicad notes
 
 Condensed from README.md Troubleshooting > kicad (each subsection below
-has a mirror there; edit both) and from Dockerfile.kicad decision
-comments KI-001..KI-011.
+has a mirror there; edit both) and from the Dockerfile.kicad header
+comments.
 
 ## Backend reality
 
@@ -29,7 +29,7 @@ which board will be rendered. kicad-packages3d is 4.77 GB installed and a
 baked subset (about 1.1 GB) still misses the next board's connector, so
 the helper extracts only the files a board references (kilobytes) into
 /usr/share/kicad/3dmodels, persisted per project in
-.claudeproject/kicad-3dmodels. The first fetch needs network, downloads
+the state folder (.${HARNESS}project/kicad-3dmodels). The first fetch needs network, downloads
 the .deb into /tmp and runs `sudo apt-get update` when no apt lists exist.
 `${KIPRJMOD}` and absolute references are skipped as project-local;
 `${KISYS3DMOD}` and .wrl references from older boards count as stock. A
@@ -43,7 +43,7 @@ the fix is a project-local model referenced through `${KIPRJMOD}`.
 Empty until the MCP tool download_jlcpcb_database runs (download about
 436 MB; converted jlcpcb_parts.db measures 436 MB, 607,566 parts). It lives in
 ~/.local/share/kicad-mcp/jlcpcb_parts.db, bind-mounted per project from
-.claudeproject/kicad-mcp. It is never baked and no start-up job refreshes
+the state folder (.${HARNESS}project/kicad-mcp). It is never baked and no start-up job refreshes
 it: stock figures are as of the catalog date, so a copy frozen at build
 time would present old stock as live, which misleads purchasing. Freshness
 is your check: run get_jlcpcb_database_stats first and refresh with
@@ -84,13 +84,6 @@ Outline().SetPoint).
 
 ## MCP registration
 
-If the kicad MCP tools vanish, re-register manually:
-```
-claude mcp add kicad \
-  -e KICAD_PYTHON=/opt/kicad-mcp/.venv/bin/python \
-  -e KICAD_BACKEND=swig \
-  -e FREEROUTING_JAR=/opt/freerouting/freerouting.jar \
-  -- node /opt/kicad-mcp/dist/index.js
-```
+If the kicad MCP tools vanish, run `mcp-reregister` and reload the session.
 
 This file is prose only: check-tools.sh verifies the sheet's `## Tools` and `## Environment` tables, never the content here.

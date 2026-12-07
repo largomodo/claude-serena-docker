@@ -25,5 +25,5 @@ Same Tools rows as the java variant, plus a rootless Docker Engine.
 - Testcontainers and Quarkus Dev Services find the daemon through `DOCKER_HOST` with no extra config.
 - apt Maven on JDK 25 prints cosmetic `sun.misc.Unsafe` WARNING lines; not a build failure.
 - Host-published ports are 8080 and 5005 only.
-- Inner daemon storage persists in /workspace/.claudeproject/docker.
+- Inner daemon storage persists in .${HARNESS}project/docker.
 - Read /usr/local/share/claude-env/tools/java-docker-notes.md when running Quarkus dev mode, Testcontainers, or debugging container-died errors.

@@ -1,5 +1,6 @@
+ARG BASE_IMAGE=claude-env-base
 ARG BASE_TAG=latest
-FROM claude-env-base:${BASE_TAG}
+FROM ${BASE_IMAGE}:${BASE_TAG}
 
 USER root
 
@@ -39,7 +40,7 @@ ARG ADOPTIUM_BUILD=2
 # These two images are the reference for REA registration: their `rea` MCP
 # entry carries only GHIDRA_INSTALL_DIR and the compact profile, and REA's
 # node_modules/frida is absent. Rebuilding x86 and 68k and comparing
-# `claude mcp get rea` and that path is the check that shared-script edits
+# the harness's MCP listing of `rea` and that path is the check that shared-script edits
 # left them unchanged.
 ARG GHIDRA_VERSION
 ARG GHIDRA_DATE
@@ -115,12 +116,12 @@ ENV PATH="${PATH}:/usr/games"
 # otherwise searches PATH for ghidraRun, which this image does not link).
 ENV GHIDRA_INSTALL_DIR=/opt/ghidra
 
-# The sheet is imported into every agent session via ~/.claude/claude-env.md;
+# The sheet is delivered to every agent session by the harness hook;
 # the check keeps it honest. Must stay the last RUN, after USER codeuser and
 # after every ENV line, so the check sees VARIANT and GHIDRA_INSTALL_DIR.
 RUN cat /usr/local/share/claude-env/tools/base.md /usr/local/share/claude-env/tools/68k.md > /usr/local/share/claude-env/claude-env.md && \
     check-tools.sh /usr/local/share/claude-env/claude-env.md
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD claude --version && python --version && vasmm68k_mot >/dev/null && rea --version \
+    CMD $HARNESS_CMD --version && python --version && vasmm68k_mot >/dev/null && rea --version \
         && test -f /opt/ghidra/Ghidra/Processors/68000/data/languages/68040.sla || exit 1

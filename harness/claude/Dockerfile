@@ -1,0 +1,51 @@
+# harness/claude/Dockerfile -- Claude Code on top of agent-env-common.
+# Builds claude-env-base:<tag>; Dockerfile.<variant> images FROM it. Built by
+# build.sh with plain docker build and the repository root as context, so
+# version pins would be Dockerfile ARGs (the claude installer is unpinned).
+ARG BASE_TAG=latest
+FROM agent-env-common:${BASE_TAG}
+
+USER codeuser
+WORKDIR /home/codeuser
+
+RUN curl -fsSL https://claude.ai/install.sh | bash
+ENV DISABLE_AUTOUPDATER=1
+
+USER root
+
+# Managed settings: Claude Code reads /etc/claude-code/managed-settings.json
+# on every startup (built-in Linux path, nothing to enable). It outranks the
+# user settings.json in the bind-mounted ~/.claude, so these defaults hold
+# regardless of what the persisted config or /config toggles contain.
+COPY harness/claude/managed-settings.json /etc/claude-code/managed-settings.json
+RUN chmod 644 /etc/claude-code/managed-settings.json
+
+COPY --chown=codeuser:codeuser harness/claude/.bash_aliases /home/codeuser/.bash_aliases
+
+# harness.sh is the hook file init-workspace.sh and mcp-reregister source.
+COPY --chown=codeuser:codeuser harness/claude/container.sh /usr/local/share/claude-env/harness.sh
+
+# HARNESS names the harness (image prefix, state folder .<HARNESS>project);
+# HARNESS_CMD is the binary variant HEALTHCHECKs run with --version.
+ENV HARNESS=claude HARNESS_CMD=claude
+
+# The version check runs before the cleanup because a first run may create
+# ~/.claude; the image must ship neither it nor ~/.claude.json, which the
+# launch mounts supply.
+USER codeuser
+RUN $HARNESS_CMD --version && rm -rf /home/codeuser/.claude /home/codeuser/.claude.json
+
+# trafilatura default user agent: current Chrome major, looked up at build time
+# and written into the installed package (one line of downloads.py plus the
+# USER_AGENTS option in settings.cfg; see the script header for why the config
+# file alone is not enough). TRAFILATURA_UA_REFRESH is a cache-buster (build.sh
+# passes the epoch) so this layer re-runs on every build; it sits last so only
+# this cheap layer re-runs. TRAFILATURA_UA_PATCH=skip builds without the
+# patch if upstream changes the line before this script is updated.
+ARG TRAFILATURA_UA_REFRESH=0
+ARG TRAFILATURA_UA_PATCH=
+USER root
+RUN TRAFILATURA_UA_PATCH="${TRAFILATURA_UA_PATCH}" /usr/local/bin/trafilatura-ua.sh /opt/cli-tools/.venv/bin/python
+USER codeuser
+WORKDIR /workspace
+

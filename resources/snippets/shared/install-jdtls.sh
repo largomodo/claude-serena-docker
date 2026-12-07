@@ -2,7 +2,6 @@
 # Eclipse JDT-LS install shared by Dockerfile.java, java-docker and
 # java-angular. The caller owns the version pins (x-java-toolchain anchor in
 # docker-compose.yml, including the sha256 digest) and the chown to codeuser.
-# (ref: DL-001 in plan-refactor-improvement-work-items.md)
 #
 # Usage: install-jdtls.sh <jdtls_version> <jdtls_timestamp> <jdtls_sha256>
 # The download is always checksum-verified.
@@ -29,6 +28,6 @@ echo "${JDTLS_SHA256}  jdtls.tar.gz" | sha256sum -c -
 # --no-same-owner: the Eclipse tarball carries owner uids around 1001380000,
 # which a user-namespaced (rootless Docker-in-Docker) daemon cannot chown to,
 # so extraction as root fails there without it. The caller chowns /opt/jdtls
-# to codeuser afterwards, so the flag is neutral on root daemons. (ref: DL-003 in plan-refactor-improvement-work-items.md)
+# to codeuser afterwards, so the flag is neutral on root daemons.
 tar -xzf jdtls.tar.gz --no-same-owner -C /opt/jdtls
 rm jdtls.tar.gz

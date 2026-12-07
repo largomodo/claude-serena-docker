@@ -1,6 +1,10 @@
 # Build-only compose file: defines how to build each variant image.
 # Runtime configuration (volumes, ports, environment) is handled by launch.sh.
 #
+# build.sh exports HARNESS and BASE_TAG, so both the FROM line (BASE_IMAGE) and
+# the image name follow the selected harness; with HARNESS unset the defaults
+# reproduce the claude-env-* names.
+#
 # Each service declares build.args explicitly (no YAML anchor sharing for arrays)
 # because YAML merge keys replace arrays rather than deep-merging them. Merge keys
 # DO deep-merge maps, though, which is why build.args (a map) uses the anchor below.
@@ -70,8 +74,9 @@ services:
         <<: *java-toolchain
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
         BASE_TAG: ${BASE_TAG:-latest}
-    image: claude-env-java:${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-java:${BASE_TAG:-latest}
 
   c:
     build:
@@ -80,8 +85,9 @@ services:
       args:
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
         BASE_TAG: ${BASE_TAG:-latest}
-    image: claude-env-c:${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-c:${BASE_TAG:-latest}
 
   c-pico:
     build:
@@ -90,8 +96,9 @@ services:
       args:
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
         BASE_TAG: ${BASE_TAG:-latest}
-    image: claude-env-c-pico:${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-c-pico:${BASE_TAG:-latest}
 
   # No pins: every tool is an apt package, and the kernel headers come from the
   # host at launch (launch.sh enable_kernel_headers), not from the image.
@@ -102,8 +109,9 @@ services:
       args:
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
         BASE_TAG: ${BASE_TAG:-latest}
-    image: claude-env-c-kmod:${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-c-kmod:${BASE_TAG:-latest}
 
   x86:
     build:
@@ -113,8 +121,9 @@ services:
         <<: [*ghidra-toolchain, *rea-toolchain]
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
         BASE_TAG: ${BASE_TAG:-latest}
-    image: claude-env-x86:${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-x86:${BASE_TAG:-latest}
 
   snes:
     build:
@@ -131,8 +140,9 @@ services:
         GHIDRA_65816_REF: "v0.1.0"
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
         BASE_TAG: ${BASE_TAG:-latest}
-    image: claude-env-snes:${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-snes:${BASE_TAG:-latest}
 
   68k:
     build:
@@ -142,8 +152,9 @@ services:
         <<: [*ghidra-toolchain, *rea-toolchain]
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
         BASE_TAG: ${BASE_TAG:-latest}
-    image: claude-env-68k:${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-68k:${BASE_TAG:-latest}
 
   image-dev:
     build:
@@ -152,8 +163,9 @@ services:
       args:
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
         BASE_TAG: ${BASE_TAG:-latest}
-    image: claude-env-image-dev:${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-image-dev:${BASE_TAG:-latest}
 
   # Merges the java and image-dev toolchains into one image (no shared build
   # stage between them); build args are otherwise identical to every other
@@ -166,12 +178,13 @@ services:
         <<: *java-toolchain
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
         BASE_TAG: ${BASE_TAG:-latest}
-    image: claude-env-java-docker:${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-java-docker:${BASE_TAG:-latest}
 
   # Fullstack variant: java toolchain + Angular CLI. Java/JDT-LS pins come from the
   # x-java-toolchain anchor above; ANGULAR_CLI_VERSION and NODE_VERSION are pinned
-  # here. (ref: DL-004, DL-010 in plan-docker-angular-implementation.md)
+  # here.
   java-angular:
     build:
       context: .
@@ -192,11 +205,12 @@ services:
         # the remaining variants tracks Ubuntu's security updates automatically.
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
         BASE_TAG: ${BASE_TAG:-latest}
-    image: claude-env-java-angular:${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-java-angular:${BASE_TAG:-latest}
 
   # The KiCAD MCP source is pinned to a commit (tag v2.9.0) by the KICAD_MCP_REF
-  # ARG default in Dockerfile.kicad; override with --build-arg KICAD_MCP_REF=<sha|tag>. (ref: KI-002)
+  # ARG default in Dockerfile.kicad; override with --build-arg KICAD_MCP_REF=<sha|tag>.
   # FREEROUTING_VERSION and FREEROUTING_SHA256 are pinned here, not in the
   # Dockerfile, so version and digest sit together and a bare docker build
   # fails the guard like the java variants. GitHub publishes no .sha256 for
@@ -217,10 +231,11 @@ services:
         FREEROUTING_SHA256: "a2929fe37767a71d119f52ac99a1615a9aa2b0538742fa514ddafd72a7785729"
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
         BASE_TAG: ${BASE_TAG:-latest}
-    image: claude-env-kicad:${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-kicad:${BASE_TAG:-latest}
 
-  # GOWIN_EDA_URL build-arg selects Education (default, no license) or Standard edition. (ref: DL-001, DL-002)
+  # GOWIN_EDA_URL build-arg selects Education (default, no license) or Standard edition.
   gowin:
     build:
       context: .
@@ -228,13 +243,14 @@ services:
       args:
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
         BASE_TAG: ${BASE_TAG:-latest}
-    image: claude-env-gowin:${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-gowin:${BASE_TAG:-latest}
 
   # ARDUINO_AVR_CORE_VERSION pins the arduino:avr core installed at build
-  # time; variant-only, outside the x-java-toolchain anchor (ref: DL-003 in
-  # plan-arduino-nano.md). Bump by picking a version `arduino-cli core
-  # search arduino:avr` lists and confirming `arduino-cli compile -v`
+  # time; variant-only, outside the x-java-toolchain anchor. Bump by picking
+  # a version `arduino-cli core search arduino:avr` lists and confirming
+  # `arduino-cli compile -v`
   # reports a path under the new core's avr-gcc -- the core bundles its own
   # avr-gcc/avrdude, so a new core version changes both.
   arduino:
@@ -246,12 +262,13 @@ services:
         # value is a network download resolved at build time: without an
         # explicit version, the image installs whatever the package index
         # currently serves, so the core version can drift silently between
-        # rebuilds. (ref: DL-003 in plan-arduino-nano.md)
+        # rebuilds.
         ARDUINO_AVR_CORE_VERSION: "1.8.8"
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
         BASE_TAG: ${BASE_TAG:-latest}
-    image: claude-env-arduino:${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-arduino:${BASE_TAG:-latest}
 
   # Android reverse engineering. Every curl-fetched artifact is pinned by
   # version and full sha256 below (verified 2026-10-22 by downloading each into
@@ -336,5 +353,6 @@ services:
         IL2CPPDUMPER_SHA256: "c7f365347ce6bd816cdf774830e44ac46aea59c391c94f388605667394d6aba2"
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
         BASE_TAG: ${BASE_TAG:-latest}
-    image: claude-env-android:${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-android:${BASE_TAG:-latest}

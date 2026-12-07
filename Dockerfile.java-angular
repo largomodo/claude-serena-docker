@@ -1,14 +1,15 @@
+ARG BASE_IMAGE=claude-env-base
 ARG BASE_TAG=latest
-FROM claude-env-base:${BASE_TAG}
+FROM ${BASE_IMAGE}:${BASE_TAG}
 
 # Merges the java variant's toolchain with the Angular CLI for fullstack
 # Angular+Java work (ng serve on 4200 proxying /api to a backend on 8080).
 # The Java toolchain is the shared install scripts under
 # resources/snippets/shared invoked with the anchor's pins, rather than
-# layering FROM claude-env-java: java-docker already can't inherit from
+# layering FROM <harness>-env-java: java-docker already can't inherit from
 # both java and image-dev, so layering here would make this file an
 # inconsistent exception -- the flat one-Dockerfile-per-variant convention
-# holds. (ref: DL-003, DL-010 in plan-docker-angular-implementation.md)
+# holds.
 # Java/JDT-LS version pins come from the x-java-toolchain anchor in
 # docker-compose.yml (single source of truth across java, java-docker,
 # java-angular).
@@ -17,7 +18,7 @@ USER root
 
 # Java 25 LTS configuration
 # Values come from the x-java-toolchain anchor in docker-compose.yml (single
-# source of truth across java, java-docker, java-angular). (ref: DL-001 in plan-docker-angular-implementation.md)
+# source of truth across java, java-docker, java-angular).
 # Builds go through
 # ./build.sh -- a bare `docker build` has no versions and fails the guard below.
 ARG JAVA_LANG_VERSION
@@ -35,7 +36,7 @@ ARG LOMBOK_VERSION
 ARG LOMBOK_SHA256
 
 # Fails fast on an out-of-compose build rather than silently drifting from
-# the anchor with a stale default. (ref: DL-002 in plan-docker-angular-implementation.md)
+# the anchor with a stale default.
 RUN test -n "${JAVA_LANG_VERSION}" && test -n "${ADOPTIUM_VERSION}" && test -n "${ADOPTIUM_BUILD}" \
     && test -n "${JDTLS_VERSION}" && test -n "${JDTLS_TIMESTAMP}" && test -n "${JDTLS_SHA256}" \
     && test -n "${LOMBOK_VERSION}" && test -n "${LOMBOK_SHA256}" \
@@ -76,7 +77,7 @@ RUN chown -R codeuser:codeuser /opt/jdtls /opt/lombok
 # project-local CLIs too -- no pin-level workaround exists. Pinned via the
 # NODE_VERSION compose arg. The shared script owns the download and the
 # SHASUMS256.txt verification; x86, 68k and android run the same script for
-# REA's Node. (ref: DL-013 in plan-docker-angular-implementation.md)
+# REA's Node.
 ARG NODE_VERSION
 
 RUN test -n "${NODE_VERSION}" || { echo "ERROR: NODE_VERSION unset -- build via ./build.sh"; exit 1; }
@@ -99,13 +100,13 @@ ENV PATH="/opt/node/bin:${PATH}"
 # secure_path override, so sudo applies Ubuntu's default secure_path, which
 # excludes /opt/node/bin and resets PATH for the sudo'd command. A bare
 # `sudo npm install -g` would silently resolve the apt npm at /usr/bin/npm
-# instead. (ref: DL-013 in plan-docker-angular-implementation.md)
+# instead.
 
 # Angular CLI -- the one global npm install, pinned to a major via the
 # ANGULAR_CLI_VERSION service arg, outside the shared x-java-toolchain anchor. Inside a project, `ng` delegates to the
 # project-local CLI, so a pinned-major global CLI never breaks projects;
 # scaffolding other majors goes through `npx @angular/cli@<major>`. No browser
-# is baked in -- unit tests run under Vitest + jsdom. (ref: DL-004, DL-005 in plan-docker-angular-implementation.md)
+# is baked in -- unit tests run under Vitest + jsdom.
 ARG ANGULAR_CLI_VERSION
 
 RUN test -n "${ANGULAR_CLI_VERSION}" || { echo "ERROR: ANGULAR_CLI_VERSION unset -- build via ./build.sh"; exit 1; }
@@ -136,4 +137,4 @@ RUN cat /usr/local/share/claude-env/tools/base.md /usr/local/share/claude-env/to
     check-tools.sh /usr/local/share/claude-env/claude-env.md
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD claude --version && java --version && ng version && python --version || exit 1
+    CMD $HARNESS_CMD --version && java --version && ng version && python --version || exit 1

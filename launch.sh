@@ -1,9 +1,11 @@
 #!/bin/bash
 # Container launch script for all claude-env variants.
-# Usage: ./launch.sh [--raw-io] [--kmod] [--pci-device <bdf>] <variant> <host_path> [image_tag]
+# Usage: ./launch.sh [--harness <name>] [--raw-io] [--kmod] [--pci-device <bdf>] <variant> <host_path> [image_tag]
 #   variant:   java | c | c-pico | c-kmod | x86 | snes | 68k | image-dev | java-docker | java-angular | gowin | kicad | arduino | android
 #   host_path: host directory mounted to /workspace in the container
 #   image_tag: image tag (default: latest)
+#   --harness <name>: agent harness (default: claude); selects the image family <name>-env-<variant> and the
+#              state folder .<name>project; command-line only, like --raw-io
 #   --raw-io:  adds CAP_SYS_RAWIO for direct port I/O (e.g. a parallel port); off by default
 #              accepted in any position; `--` ends options. Command-line only: .env is sourced, so an env switch could stay on unnoticed
 #   --pci-device <bdf>: c-kmod only; passes the V4L2 and ALSA nodes of that one PCI device (e.g. 0000:01:00.0)
@@ -15,25 +17,27 @@ set -e
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
-# Shell-exported values take precedence over .env values.
-_TOKEN_BEFORE="${CLAUDE_CODE_OAUTH_TOKEN:-}"
-# shellcheck source=/dev/null
-[ -f "$SCRIPT_DIR/.env" ] && . "$SCRIPT_DIR/.env"
-[ -n "$_TOKEN_BEFORE" ] && CLAUDE_CODE_OAUTH_TOKEN="$_TOKEN_BEFORE"
-unset _TOKEN_BEFORE
-
 TAG="latest"
 
 # usage() is the single exit path for every misuse branch (too few arguments,
-# unknown option, unknown variant) and for -h/--help; exiting 1 keeps the exit
-# status stable. The usage line is hand-copied in four places that change
-# together: the launch.sh header, usage() below, README.md and CLAUDE.md. The
-# variant list is a hand-maintained copy of the docker-compose.yml service
-# names (also hand-listed in CLAUDE.md and README.md); generating it from the
-# compose file is deferred (issue-5). The option lines for --kmod and
-# --pci-device change with the same four places.
+# unknown option, unknown variant or harness) and for -h/--help; exiting 1 keeps
+# the exit status stable. It sits above the .env handling because the harness
+# pre-scan below can already reject. The usage line is hand-copied in four
+# places that change together: the launch.sh header, usage() below, README.md
+# and CLAUDE.md. The variant list is a hand-maintained copy of the
+# docker-compose.yml service names (also hand-listed in CLAUDE.md and
+# README.md); generating it from the compose file is deferred (issue-5). The
+# option lines for --harness, --kmod and --pci-device change with the same four
+# places. The harness list is generated from harness/*/host.sh, not copied.
 usage() {
-    echo "Usage: $0 [--raw-io] [--kmod] [--pci-device <bdf>] <variant> <host_path> [image_tag]" >&2
+    local d names=""
+    for d in "$SCRIPT_DIR"/harness/*/host.sh; do
+        [ -f "$d" ] || continue
+        d="${d%/host.sh}"
+        names="$names ${d##*/}"
+    done
+    echo "Usage: $0 [--harness <name>] [--raw-io] [--kmod] [--pci-device <bdf>] <variant> <host_path> [image_tag]" >&2
+    echo "  harness:   One of:${names:- (none found)} (default: claude); command-line only" >&2
     echo "  variant:   One of: java, c, c-pico, c-kmod, x86, snes, 68k, image-dev, java-docker, java-angular, gowin, kicad, arduino, android" >&2
     echo "  host_path: Path on host to mount to /workspace in container" >&2
     echo "  image_tag: Optional image tag (default: latest)" >&2
@@ -42,6 +46,89 @@ usage() {
     echo "  --kmod:    c-kmod only: allow loading modules into the HOST kernel (root-equivalent); off by default" >&2
     exit 1
 }
+
+# scan_harness "$@": reads only --harness from the arguments and stores the
+# validated name in HARNESS_NAME (default claude). The harness must be known
+# before .env is read, because its forward list decides which variables .env
+# may not override, but every other switch is initialised after .env so .env
+# cannot turn them on; the pre-scan resolves only the harness early.
+# It stops at `--`, skips the value of --pci-device (a value that looks like
+# --harness is that option's business), and never shifts the real arguments.
+scan_harness() {
+    local seen=false value=""
+    HARNESS_NAME="claude"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --)
+                break
+                ;;
+            --pci-device)
+                if [ $# -ge 2 ]; then
+                    shift
+                fi
+                ;;
+            --harness|--harness=*)
+                if [ "$seen" = true ]; then
+                    echo "Error: --harness given more than once" >&2
+                    usage
+                fi
+                seen=true
+                if [ "$1" = "--harness" ]; then
+                    if [ $# -lt 2 ]; then
+                        echo "Error: --harness needs a name" >&2
+                        usage
+                    fi
+                    value="$2"
+                    shift
+                else
+                    value="${1#--harness=}"
+                fi
+                if ! [[ "$value" =~ ^[a-z0-9][a-z0-9-]*$ ]] || [ ! -f "$SCRIPT_DIR/harness/$value/host.sh" ]; then
+                    echo "Error: unknown harness '$value'" >&2
+                    usage
+                fi
+                HARNESS_NAME="$value"
+                ;;
+        esac
+        shift
+    done
+}
+
+scan_harness "$@"
+HARNESS="$HARNESS_NAME"
+# host.sh defines functions only; it is sourced before .env because its forward
+# list names the variables that need the shell-wins rule.
+# shellcheck source=harness/claude/host.sh
+. "$SCRIPT_DIR/harness/$HARNESS/host.sh"
+
+# Shell-exported values take precedence over .env values for every variable the
+# harness forwards (e.g. its token or API key): snapshot the non-empty shell
+# values, source .env, restore them.
+FORWARD_NAMES=()
+while IFS= read -r _name; do
+    if [ -n "$_name" ]; then
+        FORWARD_NAMES+=("$_name")
+    fi
+done < <(harness_host_forward_names)
+unset _name
+declare -A _SHELL_VALUES=()
+for _name in "${FORWARD_NAMES[@]}"; do
+    if [ -n "${!_name:-}" ]; then
+        _SHELL_VALUES[$_name]="${!_name}"
+    fi
+done
+if [ -f "$SCRIPT_DIR/.env" ]; then
+    # shellcheck source=/dev/null
+    . "$SCRIPT_DIR/.env"
+fi
+for _name in "${!_SHELL_VALUES[@]}"; do
+    printf -v "$_name" '%s' "${_SHELL_VALUES[$_name]}"
+done
+unset _name _SHELL_VALUES
+# A HARNESS line in .env must not redirect the launch: re-derive it from the
+# command line, the only source that is allowed to choose.
+scan_harness "$@"
+HARNESS="$HARNESS_NAME"
 
 # set_pci_device <value>: validates the --pci-device value and stores it in
 # PCI_DEVICE; every misuse prints its own message and leaves through usage().
@@ -105,6 +192,12 @@ while [ $# -gt 0 ]; do
         --pci-device=*)
             set_pci_device "${1#--pci-device=}"
             ;;
+        # Validated and consumed by scan_harness; the value is skipped here.
+        --harness)
+            shift
+            ;;
+        --harness=*)
+            ;;
         # Help is routed to usage(); see the exit-status note above usage().
         -h|--help)
             usage
@@ -137,7 +230,7 @@ if [ $# -eq 3 ]; then
     TAG="$3"
 fi
 
-IMAGE_NAME="claude-env-${VARIANT}"
+IMAGE_NAME="${HARNESS}-env-${VARIANT}"
 
 if [ ! -d "$HOST_PATH" ]; then
     echo "Error: Directory '$HOST_PATH' does not exist"
@@ -147,11 +240,11 @@ fi
 ABSOLUTE_PATH=$(cd "$HOST_PATH" && pwd)
 PROJECT_NAME=$(basename "$ABSOLUTE_PATH")
 
-PERSIST_DIR="$ABSOLUTE_PATH/.claudeproject"
+PERSIST_DIR="$ABSOLUTE_PATH/.${HARNESS}project"
 
-mkdir -p "$PERSIST_DIR/.claude"
 mkdir -p "$PERSIST_DIR/.serena"
 touch "$PERSIST_DIR/.bash_history"
+harness_host_prepare
 
 # Variant-specific host directory setup
 VARIANT_MOUNTS=()
@@ -180,14 +273,14 @@ enable_maven_cache() {
 }
 
 # ~/.npm is a pure redownload cache -- persisting it makes every npm ci
-# after the first fast and network-independent, mirroring .m2. (ref: DL-009)
+# after the first fast and network-independent, mirroring .m2.
 enable_npm_cache() {
     mkdir -p "$PERSIST_DIR/.npm"
     VARIANT_MOUNTS+=(-v "$PERSIST_DIR/.npm:/home/codeuser/.npm")
 }
 
 # ~/Arduino holds `arduino-cli lib install` output and persists like
-# .m2/.npm. (ref: DL-005 in plan-arduino-nano.md)
+# .m2/.npm.
 enable_arduino_sketchbook() {
     mkdir -p "$PERSIST_DIR/Arduino"
     VARIANT_MOUNTS+=(-v "$PERSIST_DIR/Arduino:/home/codeuser/Arduino")
@@ -460,7 +553,7 @@ case "$VARIANT" in
         enable_usb_bus
         enable_serial_devices 166
         ;;
-    # Tang Nano 4K uses a BL702-based USB bridge (Sipeed VID 0x28e9 primary, FTDI VID 0x0403 variant). (ref: DL-004)
+    # Tang Nano 4K uses a BL702-based USB bridge (Sipeed VID 0x28e9 primary, FTDI VID 0x0403 variant).
     # Both ttyACM* and ttyUSB* scanned: BL702 may present as either CDC-ACM or FTDI class.
     gowin)
         enable_usb_bus
@@ -469,8 +562,7 @@ case "$VARIANT" in
     # Genuine Nano = FTDI FT232RL (0403:6001) and clones = CH340 (1a86:7523),
     # both ttyUSB (major 188); ttyACM (166) covers Nano Every / 33-class
     # boards. No /dev/bus/usb or /run/udev mount because bootloader upload is
-    # a plain tty operation and ISP programmers are out of scope. (ref:
-    # DL-008 in plan-arduino-nano.md)
+    # a plain tty operation and ISP programmers are out of scope.
     arduino)
         enable_arduino_sketchbook
         enable_serial_devices 188 166
@@ -490,13 +582,13 @@ case "$VARIANT" in
         publish_ports 8080 5005
         ;;
     # Fullstack variant: java toolchain + Angular CLI, named for what it contains
-    # rather than its role. (ref: DL-010)
+    # rather than its role.
     java-angular)
         enable_maven_cache
         enable_npm_cache
         # 4200: ng serve (requires --host 0.0.0.0, see README); 8080: Java backend;
         # 5005: JVM debugger (mirrors java-docker's rationale; fixed ports collide
-        # across concurrent instances -- same accepted tradeoff). (ref: DL-009)
+        # across concurrent instances -- same accepted tradeoff).
         publish_ports 4200 8080 5005
         ;;
     # Android reverse engineering: devices are reached through the host's adb
@@ -556,6 +648,7 @@ fi
 
 echo "Launching container with mounted path: $ABSOLUTE_PATH"
 echo "Project name: $PROJECT_NAME"
+echo "Harness: $HARNESS"
 echo "Image: ${IMAGE_NAME}:${TAG}"
 # Printed on every raw-I/O launch so the elevated grant is visible per session.
 if [ "$RAW_IO" = true ]; then
@@ -569,26 +662,26 @@ if [ "$KMOD" = true ]; then
     echo "Kernel modules: loading ENABLED (CAP_SYS_MODULE) -- root in this container is root on the host; a faulty module can hang it"
 fi
 
-# This is the single first-launch decision. The container never re-derives it:
-# init-workspace.sh reads CLAUDE_JSON_MOUNTED to choose between the bind-mounted
-# file and the EXIT-trap copy. The onboarding marker check keeps a half-written
-# .claude.json from an aborted first run from being mounted over a fresh one.
-CLAUDE_JSON_ARGS=()
-if [ -f "$PERSIST_DIR/.claude.json" ] \
-    && grep -q '"hasCompletedOnboarding": true' "$PERSIST_DIR/.claude.json" 2>/dev/null; then
-    echo "Detected existing Claude Code credentials -- mounting .claude.json"
-    CLAUDE_JSON_ARGS=(-v "$PERSIST_DIR/.claude.json:/home/codeuser/.claude.json" -e CLAUDE_JSON_MOUNTED=true)
-else
-    echo "First launch -- .claude.json will be created by Claude Code inside the container"
-    CLAUDE_JSON_ARGS=(-e CLAUDE_JSON_MOUNTED=false)
-fi
+# harness_host_args fills HARNESS_ARGS with the harness's own mounts and
+# variables (for claude it also makes the single first-launch decision). It
+# runs after the summary lines because it may print its own.
+HARNESS_ARGS=()
+harness_host_args
 
-OAUTH_TOKEN_ARGS=()
-if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    OAUTH_TOKEN_ARGS=(-e "CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN")
-fi
+# Forwarded variables are exported and passed as -e NAME (never NAME=VALUE) so
+# the secret stays off the docker run argument list; empty values are skipped
+# so the container never sees a set-but-empty credential.
+FORWARD_ARGS=()
+for _name in "${FORWARD_NAMES[@]}"; do
+    if [ -n "${!_name:-}" ]; then
+        # shellcheck disable=SC2163  # indirect: _name holds the variable to export
+        export "$_name"
+        FORWARD_ARGS+=(-e "$_name")
+    fi
+done
+unset _name
 
-# CLAUDE_ENV_RAW_IO is always passed (true or false), like CLAUDE_JSON_MOUNTED:
+# CLAUDE_ENV_RAW_IO is always passed (true or false), like CLAUDE_JSON_MOUNTED (claude):
 # capabilities are fixed at container creation, so whoever is inside reads it
 # to learn whether a relaunch with --raw-io is needed. Being set only at launch,
 # it must never be listed in a tool-sheet "## Environment" table under
@@ -597,12 +690,11 @@ fi
 # same rule; kmod-nodes reads both.
 docker run -it --rm \
     -v "$ABSOLUTE_PATH:/workspace" \
-    -v "$PERSIST_DIR/.claude:/home/codeuser/.claude" \
     -v "$PERSIST_DIR/.serena:/home/codeuser/.serena" \
     -v "$PERSIST_DIR/.bash_history:/home/codeuser/.bash_history" \
     "${VARIANT_MOUNTS[@]}" \
-    "${CLAUDE_JSON_ARGS[@]}" \
-    "${OAUTH_TOKEN_ARGS[@]}" \
+    "${HARNESS_ARGS[@]}" \
+    "${FORWARD_ARGS[@]}" \
     -e "PROJECT_NAME=$PROJECT_NAME" \
     -e "VARIANT=$VARIANT" \
     -e "CLAUDE_ENV_RAW_IO=$RAW_IO" \

@@ -2,9 +2,11 @@
 
 ## Overview
 
-Sheets in this directory are imported into every Claude Code session and
-every custom sub-agent in a claude-env container, via
-`~/.claude/claude-env.md`. They are indexes, not manuals: `## Tools` and
+Sheets in this directory are delivered to every agent session in a
+claude-env container by the harness hook (claude: imported through
+`~/.claude/claude-env.md`, also reaching custom sub-agents; pi: appended to
+the system prompt from `~/.pi/agent/APPEND_SYSTEM.md`). Sheets carry no
+harness-specific part. They are indexes, not manuals: `## Tools` and
 `## Environment` tables list what exists; workflow detail lives in
 `<variant>-notes.md` pointer files opened on demand.
 
@@ -12,9 +14,10 @@ every custom sub-agent in a claude-env container, via
 
 `base.md` plus the active variant's `<variant>.md` are concatenated at
 variant build time into `/usr/local/share/claude-env/claude-env.md`.
-`resources/scripts/init-workspace.sh` copies that file to
-`~/.claude/claude-env.md` on every launch and aborts the launch if the
-image has none. claude-config's root `CLAUDE.md` (= `~/.claude/CLAUDE.md`)
+`harness_provision` (run by `resources/scripts/init-workspace.sh`) copies
+that file to the harness's location on every launch and aborts the launch
+if the image has none: claude: `~/.claude/claude-env.md`; pi:
+`~/.pi/agent/APPEND_SYSTEM.md`. For claude, claude-config's root `CLAUDE.md` (= `~/.claude/CLAUDE.md`)
 imports it with a relative `@claude-env.md`, so only the `~/.claude` copy
 resolves; any other loaded copy of that `CLAUDE.md` dangles harmlessly.
 `<variant>-notes.md` files are staged under
@@ -70,7 +73,7 @@ stay mergeable with upstream. Two-layer concat: `base.md` plus one
 `check-tools.sh` has no skip flag: a mismatch always means either the
 Dockerfile dropped a tool or the sheet names a phantom, and the fix is a
 one-line edit either way. It also stays in the final image so it doubles
-as the runtime diagnostic (`check-tools.sh ~/.claude/claude-env.md`).
+as the runtime diagnostic (`check-tools.sh /usr/local/share/claude-env/claude-env.md`, the staged sheet).
 Notes files exist only where a variant's workflow detail would blow the
 400-token budget. Python libraries (capstone, pefile, pcbnew) are
 documented as prose in `## Notes`, not machine-checked.
@@ -92,14 +95,14 @@ them in sync.
 
 ## Why delivery works this way
 
-The sheet is delivered by an `@claude-env.md` import in claude-config's
-CLAUDE.md, never by instructing agents to `cat` the file: an instruction
+Under claude the sheet is delivered by an `@claude-env.md` import in claude-config's
+CLAUDE.md, under pi by Pi's `APPEND_SYSTEM.md` mechanism; never by instructing agents to `cat` the file: an instruction
 is something a model can skip or forget, while an import is expanded by
 Claude Code into memory before the agent sees the prompt, so delivery does
 not depend on model compliance.
 
-`init-workspace.sh` copies the staged sheet to `~/.claude/claude-env.md` on
-every launch, not only on first launch: `.claudeproject`/`~/.claude` persist
+`harness_provision` copies the staged sheet into the harness's state on
+every launch, not only on first launch: `.<harness>project` and the harness's home directory persist
 across image rebuilds, so a first-launch-only copy would leave a stale
 sheet in place after the image (and its tool sheet) changed underneath it.
 An unconditional `cp` is idempotent and costs nothing when the sheet is
@@ -147,7 +150,7 @@ Adding a variant: add a corresponding `<variant>.md` row to `resources/tools/CLA
 
 ## Verification
 
-Delivery is an `@claude-env.md` import in claude-config's CLAUDE.md, which Claude Code expands into memory before an agent sees the prompt -- this cannot be unit-tested inside the build, so it is confirmed with two launches:
+Delivery cannot be unit-tested inside the build, so it is confirmed with launches. Claude: an `@claude-env.md` import in claude-config's CLAUDE.md, which Claude Code expands into memory before an agent sees the prompt. Pi: `~/.pi/agent/APPEND_SYSTEM.md` appended to Pi's system prompt; launch with `--harness pi`, ask the agent for a tool name that exists only in that variant's sheet, and confirm `diff ~/.pi/agent/APPEND_SYSTEM.md /usr/local/share/claude-env/claude-env.md` is empty. Claude checks:
 
 - Variant container: launch a variant image, dispatch a no-tools probe sub-agent that quotes a tool name that exists only in that variant's sheet, and confirm `/memory` lists `~/.claude/claude-env.md` as an imported file exactly once.
 - Plain host (no container): start a session and confirm the missing import target is harmless -- no import error, and `/memory` shows no `claude-env.md` entry.

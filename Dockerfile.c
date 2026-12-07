@@ -1,5 +1,6 @@
+ARG BASE_IMAGE=claude-env-base
 ARG BASE_TAG=latest
-FROM claude-env-base:${BASE_TAG}
+FROM ${BASE_IMAGE}:${BASE_TAG}
 
 USER root
 
@@ -22,11 +23,11 @@ USER codeuser
 
 ENV VARIANT=c
 
-# The sheet is imported into every agent session via ~/.claude/claude-env.md;
+# The sheet is delivered to every agent session by the harness hook;
 # the check keeps it honest. Must stay the last RUN, after USER codeuser and
 # after every ENV line, so the check sees VARIANT.
 RUN cat /usr/local/share/claude-env/tools/base.md /usr/local/share/claude-env/tools/c.md > /usr/local/share/claude-env/claude-env.md && \
     check-tools.sh /usr/local/share/claude-env/claude-env.md
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD claude --version && python --version || exit 1
+    CMD $HARNESS_CMD --version && python --version || exit 1

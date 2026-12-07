@@ -40,7 +40,7 @@ SES="${base}.ses"
 ROUTED="${base}-routed.kicad_pcb"
 
 # pcbnew lives in the MCP venv (--system-site-packages); the cli-tools venv that
-# owns `python` on PATH cannot see it, so call the MCP interpreter directly. (ref: KI-001)
+# owns `python` on PATH cannot see it, so call the MCP interpreter directly.
 PCBNEW_PY=/opt/kicad-mcp/.venv/bin/python
 HELPER=/usr/local/lib/kicad-tools/kicad_specctra.py
 

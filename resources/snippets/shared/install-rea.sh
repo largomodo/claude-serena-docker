@@ -3,8 +3,9 @@
 # Dockerfile.x86, Dockerfile.68k (frida removed) and Dockerfile.android (frida
 # kept) (pin from the x-rea-toolchain anchor in docker-compose.yml). REA is
 # the MCP server and CLI that drives the baked Ghidra; init-workspace.sh
-# registers it with Claude Code at launch
-# (register_rea_mcp) and copies the bundled skill into ~/.claude/skills.
+# registers it through the harness hook at launch
+# (register_rea_mcp) and installs the bundled skill into the harness's skill
+# directory.
 #
 # A global npm install into its own prefix keeps REA's node_modules out of
 # the base image's /usr/lib/node_modules, and the pinned version makes the

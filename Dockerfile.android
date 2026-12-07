@@ -9,8 +9,9 @@
 # own RUN so a sha256 mismatch names the single failing step; the check-tools
 # concat RUN is last, after USER and every ENV, so it validates the final
 # environment the agent sees.
+ARG BASE_IMAGE=claude-env-base
 ARG BASE_TAG=latest
-FROM claude-env-base:${BASE_TAG}
+FROM ${BASE_IMAGE}:${BASE_TAG}
 
 USER root
 
@@ -347,7 +348,7 @@ RUN set -eu; \
     test -x "${REA_ADB_PATH}"; \
     test -x "${REA_MITMDUMP_COMMAND}"
 
-# The sheet is imported into every agent session via ~/.claude/claude-env.md;
+# The sheet is delivered to every agent session by the harness hook;
 # the check keeps it honest. Must stay the last RUN, after USER codeuser and
 # after every ENV line, so the check sees VARIANT, JAVA_HOME, GHIDRA_INSTALL_DIR,
 # ANDROID_HOME and ADB_HOST_SERVER.

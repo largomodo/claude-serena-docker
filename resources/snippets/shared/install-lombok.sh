@@ -1,6 +1,5 @@
 #!/bin/bash
 # Lombok agent install shared by Dockerfile.java, java-docker and java-angular.
-# (ref: DL-001 in plan-refactor-improvement-work-items.md)
 #
 # Serena's upstream JDT-LS mode needs jdtls_path and lombok_path together;
 # otherwise it downloads the vscode-java bundle into $SERENA_HOME. Lombok lives

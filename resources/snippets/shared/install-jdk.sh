@@ -11,7 +11,6 @@
 # change image ENV, so each Dockerfile sets JAVA_HOME and PATH itself after
 # the call.
 # The same applies to install-jdtls.sh and install-lombok.sh.
-# (ref: DL-001 in plan-refactor-improvement-work-items.md, DL-002 in plan-refactor-improvement-work-items.md)
 #
 # Usage: install-jdk.sh <java_lang_version> <adoptium_version> <adoptium_build>
 #   e.g. install-jdk.sh 25 25.0.5.1 2

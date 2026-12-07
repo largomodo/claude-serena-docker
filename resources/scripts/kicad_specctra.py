@@ -2,11 +2,11 @@
 """Headless Specctra DSN export / SES import via the pcbnew SWIG bindings.
 
 KiCad 9's kicad-cli has no specctra subcommand, so DSN export and SES import must
-go through pcbnew -- the same SWIG backend the MCP already uses (ref: KI-007).
+go through pcbnew -- the same SWIG backend the MCP already uses.
 This helper loads a .kicad_pcb, then either writes a .dsn (for freerouting) or
 applies a routed .ses and saves the board.
 
-Run it with the interpreter that can see pcbnew (the MCP venv, ref: KI-001):
+Run it with the interpreter that can see pcbnew (the MCP venv):
 
     /opt/kicad-mcp/.venv/bin/python kicad_specctra.py export <board.kicad_pcb> <out.dsn>
     /opt/kicad-mcp/.venv/bin/python kicad_specctra.py import <board.kicad_pcb> <in.ses> [out.kicad_pcb]

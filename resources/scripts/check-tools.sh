@@ -48,8 +48,10 @@
 # or the Dockerfile, never a build override.
 #
 # This script stays in the final image at /usr/local/bin: every
-# variant build calls it, and `check-tools.sh ~/.claude/claude-env.md` is
-# also the runtime diagnostic for "agents do not mention container tools".
+# variant build calls it, and `check-tools.sh /usr/local/share/claude-env/claude-env.md`
+# is also the runtime diagnostic for "agents do not mention container tools"
+# (valid under every harness). claude-env.md is the project's sheet name, not
+# a harness name.
 set -euo pipefail
 
 if [ "$#" -eq 0 ]; then

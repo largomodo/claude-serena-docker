@@ -105,10 +105,10 @@ restart the language server (Serena indexed the project before the database
 existed). Re-run it when files are added or flags change. `clangd --check=lib/<file>.c`
 ends with a count of `tweak: SwapBinaryOperands` errors; those are noise, any other
 `E[` line is a real diagnostic. Keep the generated file
-and `.claudeproject/` out of the driver's git status:
+and the state folder out of the driver's git status:
 
 ```bash
-printf '%s\n' compile_commands.json .claudeproject/ >> .git/info/exclude
+printf '%s\n' compile_commands.json ".${HARNESS}project/" >> .git/info/exclude
 ```
 
 ## Errors
