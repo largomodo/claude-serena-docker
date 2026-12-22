@@ -1,7 +1,7 @@
 #!/bin/bash
 # Container launch script for all claude-env variants.
-# Usage: ./launch.sh [--harness <name>] [--raw-io] [--kmod] [--pci-device <bdf>] <variant> <host_path> [image_tag]
-#   variant:   java | c | c-pico | c-kmod | x86 | snes | 68k | image-dev | java-docker | java-angular | gowin | kicad | arduino | android
+# Usage: ./launch.sh [--harness <name>] [--raw-io] [--kmod] [--pci-device <bdf>] [--usb-disk <vid:pid>] <variant> <host_path> [image_tag]
+#   variant:   java | c | c-pico | c-kmod | x86 | snes | 68k | image-dev | java-docker | java-angular | gowin | kicad | arduino | android | fnirsi1013d
 #   host_path: host directory mounted to /workspace in the container
 #   image_tag: image tag (default: latest)
 #   --harness <name>: agent harness (default: claude); selects the image family <name>-env-<variant> and the
@@ -11,6 +11,8 @@
 #   --pci-device <bdf>: c-kmod only; passes the V4L2 and ALSA nodes of that one PCI device (e.g. 0000:01:00.0)
 #   --kmod:    c-kmod only; adds CAP_SYS_MODULE and CAP_SYSLOG and a writable /sys/module so modules can be
 #              loaded into the HOST kernel (root-equivalent on the host); off by default, command-line only
+#   --usb-disk <vid:pid>: fnirsi1013d only; passes the one USB mass-storage disk with that USB ID (e.g. 0483:5720) as
+#              /dev/usbdisk, read/write; refuses to launch while the host has it mounted or otherwise in use
 #   android: devices are reached only through the host's adb server (no device passthrough)
 
 set -e
@@ -27,7 +29,7 @@ TAG="latest"
 # and CLAUDE.md. The variant list is a hand-maintained copy of the
 # docker-compose.yml service names (also hand-listed in CLAUDE.md and
 # README.md); generating it from the compose file is deferred (issue-5). The
-# option lines for --harness, --kmod and --pci-device change with the same four
+# option lines for --harness, --kmod, --pci-device and --usb-disk change with the same four
 # places. The harness list is generated from harness/*/host.sh, not copied.
 usage() {
     local d names=""
@@ -36,13 +38,14 @@ usage() {
         d="${d%/host.sh}"
         names="$names ${d##*/}"
     done
-    echo "Usage: $0 [--harness <name>] [--raw-io] [--kmod] [--pci-device <bdf>] <variant> <host_path> [image_tag]" >&2
+    echo "Usage: $0 [--harness <name>] [--raw-io] [--kmod] [--pci-device <bdf>] [--usb-disk <vid:pid>] <variant> <host_path> [image_tag]" >&2
     echo "  harness:   One of:${names:- (none found)} (default: claude); command-line only" >&2
-    echo "  variant:   One of: java, c, c-pico, c-kmod, x86, snes, 68k, image-dev, java-docker, java-angular, gowin, kicad, arduino, android" >&2
+    echo "  variant:   One of: java, c, c-pico, c-kmod, x86, snes, 68k, image-dev, java-docker, java-angular, gowin, kicad, arduino, android, fnirsi1013d" >&2
     echo "  host_path: Path on host to mount to /workspace in container" >&2
     echo "  image_tag: Optional image tag (default: latest)" >&2
     echo "  --raw-io:  Grant CAP_SYS_RAWIO (direct port I/O, e.g. a parallel port); off by default" >&2
     echo "  --pci-device <bdf>: c-kmod only: pass the V4L2/ALSA nodes of one PCI device (e.g. 0000:01:00.0)" >&2
+    echo "  --usb-disk <vid:pid>: fnirsi1013d only: pass one USB disk, found by USB ID (e.g. 0483:5720), as /dev/usbdisk (raw read/write)" >&2
     echo "  --kmod:    c-kmod only: allow loading modules into the HOST kernel (root-equivalent); off by default" >&2
     exit 1
 }
@@ -52,8 +55,9 @@ usage() {
 # before .env is read, because its forward list decides which variables .env
 # may not override, but every other switch is initialised after .env so .env
 # cannot turn them on; the pre-scan resolves only the harness early.
-# It stops at `--`, skips the value of --pci-device (a value that looks like
-# --harness is that option's business), and never shifts the real arguments.
+# It stops at `--`, skips the value of --pci-device and --usb-disk (a value
+# that looks like --harness is that option's business), and never shifts the
+# real arguments.
 scan_harness() {
     local seen=false value=""
     HARNESS_NAME="claude"
@@ -62,7 +66,7 @@ scan_harness() {
             --)
                 break
                 ;;
-            --pci-device)
+            --pci-device|--usb-disk)
                 if [ $# -ge 2 ]; then
                     shift
                 fi
@@ -163,12 +167,30 @@ set_pci_device() {
     PCI_DEVICE="$value"
 }
 
+# set_usb_disk <value>: validates the --usb-disk value and stores it in
+# USB_DISK. Only the shape is checked here; whether such a disk is plugged in
+# is enable_usb_disk's business, after the variant is known. One ID per launch:
+# the container sees exactly one disk, under one fixed name.
+set_usb_disk() {
+    local value="${1,,}"
+    if ! [[ $value =~ ^[0-9a-f]{4}:[0-9a-f]{4}$ ]]; then
+        echo "Error: --usb-disk needs a USB ID (vendor:product in hex, e.g. 0483:5720), got '$1'" >&2
+        usage
+    fi
+    if [ -n "$USB_DISK" ]; then
+        echo "Error: --usb-disk given more than once; one disk per launch" >&2
+        usage
+    fi
+    USB_DISK="$value"
+}
+
 # Options may appear anywhere on the command line; positionals keep their
 # order. `--` ends option parsing so a host path beginning with - stays
 # expressible.
 RAW_IO=false
 KMOD=false
 PCI_DEVICE=""
+USB_DISK=""
 POSITIONAL=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -191,6 +213,17 @@ while [ $# -gt 0 ]; do
             ;;
         --pci-device=*)
             set_pci_device "${1#--pci-device=}"
+            ;;
+        --usb-disk)
+            if [ $# -lt 2 ]; then
+                echo "Error: --usb-disk needs a USB ID (e.g. 0483:5720)" >&2
+                usage
+            fi
+            set_usb_disk "$2"
+            shift
+            ;;
+        --usb-disk=*)
+            set_usb_disk "${1#--usb-disk=}"
             ;;
         # Validated and consumed by scan_harness; the value is skipped here.
         --harness)
@@ -511,6 +544,168 @@ enable_pci_device() {
     fi
 }
 
+# usb_ancestor <sysfs-dir>: prints the nearest ancestor that is a USB device
+# (it has idVendor), or fails when the path is not behind USB at all.
+usb_ancestor() {
+    local d="$1"
+    while [ "$d" != / ] && [ "$d" != /sys ]; do
+        if [ -r "$d/idVendor" ] && [ -r "$d/idProduct" ]; then
+            printf '%s\n' "$d"
+            return 0
+        fi
+        d=$(dirname "$d")
+    done
+    return 1
+}
+
+# --usb-disk: the block nodes of the one USB mass-storage device with the
+# given vendor:product ID, found through sysfs so the sdX letter never
+# matters. The whole disk becomes /dev/usbdisk and partition <n>
+# /dev/usbdisk<n>, a fixed name for whatever letter the host assigned.
+# Raw read/write on the disk needs no capability: docker --device adds the
+# node and a cgroup rule for exactly its major:minor, and codeuser opens it
+# through the disk group (the node keeps the host's root:disk 0660; root in
+# the container, one passwordless sudo away, opens it regardless).
+# The nodes are passed :rw, without docker's default mknod permission: the
+# container needs no second node for these numbers.
+# No cgroup wildcard: `b 8:*` would let root in the container create a node
+# for every SCSI/SATA disk of the host, the system disk included.
+# Hard errors, because each one means the container would start without the
+# disk or with a disk that is unsafe to write:
+#   - no plugged-in disk has that ID (the nodes are a start-time snapshot);
+#   - two different USB devices share it (0483:5720 is ST's generic
+#     mass-storage ID, so that can happen) -- unplug one;
+#   - one device exposes several LUNs (a card reader) and it is not exactly
+#     one of them that holds a medium;
+#   - the host uses the disk or a partition: mounted, held by a device-mapper
+#     or md device (LUKS, LVM), or active swap.
+#   - the Docker daemon is rootless or userns-remapped. A raw write underneath
+#     corrupts it. The script does not unmount for the user;
+#     resources/udev/99-usb-disk-noautomount.rules stops the desktop from
+#     mounting the device in the first place.
+# The in-use check sees this mount namespace only and cannot hold the state:
+# a desktop automounter may still mount a partition after the check, in
+# particular when the host's udev re-reads the partition table after a
+# whole-disk write (it usually does, once the writer closes the disk). Hence the warning when the udev database carries no automount
+# opt-out for the disk.
+# The lookups read the machine this script runs on, like --pci-device.
+# The nodes stay bound to their device numbers: after a re-plug the kernel
+# may hand the same numbers to another disk, so the session must be
+# relaunched (said in the summary line and in fnirsi1013d-notes.md).
+enable_usb_disk() {
+    local want_vid="${USB_DISK%%:*}" want_pid="${USB_DISK##*:}"
+    local blk name usbdev disk="" disk_usb="" part devt mnt holder swapdev props busy=false
+    local matches=() with_medium=() src partno
+    case "${DOCKER_HOST:-unix://}" in
+        unix://*) ;;
+        *) echo "Warning: DOCKER_HOST is not a local socket; the --usb-disk lookup describes this machine, not the daemon's" >&2 ;;
+    esac
+    # A rootless or userns-remapped daemon cannot create the renamed node
+    # (runc fails the container start) and would map root:disk to nobody.
+    if docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -Eq 'rootless|userns'; then
+        echo "Error: --usb-disk needs a rootful Docker daemon; a rootless or userns-remapped daemon cannot pass a host disk" >&2
+        exit 1
+    fi
+    for blk in /sys/block/*; do
+        [ -e "$blk/device" ] || continue
+        usbdev=$(usb_ancestor "$(readlink -f "$blk/device")") || continue
+        if [ "$(cat "$usbdev/idVendor")" != "$want_vid" ] || [ "$(cat "$usbdev/idProduct")" != "$want_pid" ]; then
+            continue
+        fi
+        name=${blk##*/}
+        if [ -n "$disk_usb" ] && [ "$usbdev" != "$disk_usb" ]; then
+            echo "Error: two USB devices report ID $USB_DISK (${disk_usb##*/} with /dev/${matches[0]}, ${usbdev##*/} with /dev/$name); unplug all but one" >&2
+            exit 1
+        fi
+        disk_usb="$usbdev"
+        matches+=("$name")
+        if [ "$(cat "$blk/size")" != 0 ]; then
+            with_medium+=("$name")
+        fi
+    done
+    if [ "${#matches[@]}" -eq 0 ]; then
+        echo "Error: no USB disk with ID $USB_DISK is plugged in (see lsusb and lsblk -o NAME,TRAN,VENDOR,MODEL); connect it before launching" >&2
+        exit 1
+    fi
+    if [ "${#matches[@]}" -eq 1 ]; then
+        disk="${matches[0]}"
+        if [ "${#with_medium[@]}" -eq 0 ]; then
+            echo "Warning: /dev/$disk (USB ID $USB_DISK) reports no medium (size 0); reads and writes will fail until the device presents one" >&2
+        fi
+    elif [ "${#with_medium[@]}" -eq 1 ]; then
+        disk="${with_medium[0]}"
+    else
+        echo "Error: USB device $USB_DISK exposes ${#matches[@]} disks (${matches[*]}), ${#with_medium[@]} of them with a medium; --usb-disk passes one disk, so exactly one must hold a medium" >&2
+        exit 1
+    fi
+    if [ ! -b "/dev/$disk" ]; then
+        echo "Error: /dev/$disk (USB ID $USB_DISK) is not a block device node" >&2
+        exit 1
+    fi
+    if [ "$(cat "/sys/block/$disk/ro" 2>/dev/null)" = 1 ]; then
+        echo "Warning: /dev/$disk (USB ID $USB_DISK) is write-protected; the container will be able to read it only" >&2
+    fi
+    DEVICE_ARGS+=("--device=/dev/$disk:/dev/usbdisk:rw")
+    USB_DISK_NODE="/dev/$disk"
+    for part in "/sys/block/$disk" "/sys/block/$disk/$disk"*; do
+        [ -r "$part/dev" ] || continue
+        name=${part##*/}
+        devt=$(cat "$part/dev")
+        # Mount state by device number, from mountinfo: /proc/mounts names
+        # the source by path, which a by-id or by-label mount would hide.
+        # Filesystems with an anonymous device number (btrfs, FUSE ones such
+        # as ntfs-3g) are caught by the mount source after the " - " instead.
+        mnt=$(awk -v d="$devt" '$3 == d { print $5; exit }' /proc/self/mountinfo)
+        if [ -z "$mnt" ]; then
+            while read -r src _; do
+                if [ "$(readlink -f "${src%%|*}" 2>/dev/null)" = "/dev/$name" ]; then
+                    mnt="${src#*|}"
+                    break
+                fi
+            done < <(awk '{ for (i = 7; i <= NF; i++) if ($i == "-") { if ($(i + 2) ~ /^\//) print $(i + 2) "|" $5; break } }' /proc/self/mountinfo)
+        fi
+        if [ -n "$mnt" ]; then
+            echo "Error: /dev/$name (USB ID $USB_DISK) is mounted on the host at $mnt; unmount it first: udisksctl unmount -b /dev/$name" >&2
+            busy=true
+        fi
+        # A filesystem on LUKS/LVM/md is mounted under the holder's device
+        # number, not this one. Loop devices leave no holder link and are
+        # not detected.
+        for holder in "$part"/holders/*; do
+            [ -e "$holder" ] || continue
+            echo "Error: /dev/$name (USB ID $USB_DISK) is in use by /dev/${holder##*/} on the host (LUKS, LVM or md); close that first" >&2
+            busy=true
+        done
+        while read -r swapdev _; do
+            if [ "$(readlink -f "$swapdev" 2>/dev/null)" = "/dev/$name" ]; then
+                echo "Error: /dev/$name (USB ID $USB_DISK) is active swap on the host; swapoff /dev/$name first" >&2
+                busy=true
+            fi
+        done < <(tail -n +2 /proc/swaps 2>/dev/null)
+        if [ "$name" != "$disk" ]; then
+            partno=$(cat "$part/partition" 2>/dev/null) || continue
+            if [ -b "/dev/$name" ]; then
+                DEVICE_ARGS+=("--device=/dev/$name:/dev/usbdisk$partno:rw")
+            else
+                echo "Warning: partition $name has no /dev node yet; the container will have no /dev/usbdisk$partno" >&2
+            fi
+        fi
+    done
+    if [ "$busy" = true ]; then
+        echo "  To stop the desktop from mounting it again, install resources/udev/99-usb-disk-noautomount.rules (see resources/udev/README.md)" >&2
+        exit 1
+    fi
+    # Without an automount opt-out the desktop can mount a partition during
+    # the session (the host's udev usually re-reads the partition table when
+    # a writer closes the whole disk). Skipped silently without udevadm.
+    if command -v udevadm >/dev/null 2>&1; then
+        props=$(udevadm info -q property -n "/dev/$disk" 2>/dev/null || true)
+        if [ -n "$props" ] && ! grep -Eq '^(UDISKS_AUTO=0|UDISKS_IGNORE=1)$' <<<"$props"; then
+            echo "Warning: nothing stops the host desktop from auto-mounting /dev/$disk during the session; install resources/udev/99-usb-disk-noautomount.rules (see resources/udev/README.md) and re-plug" >&2
+        fi
+    fi
+}
+
 # Opt-in through --kmod, c-kmod only. Root in the container can then load any
 # code into the HOST kernel, unload any idle host module and write any
 # module's writable parameters: host-root equivalent, and a faulty module
@@ -615,6 +810,10 @@ case "$VARIANT" in
         ;;
     c|x86|snes|68k)
         ;;
+    # FNIRSI-1013D (Allwinner F1C100S) firmware work: image files by default; the
+    # device's disk only through --usb-disk, handled after this case.
+    fnirsi1013d)
+        ;;
     # Persist fetched 3D models and the MCP's JLCPCB parts database.
     kicad)
         enable_kicad_3dmodels
@@ -642,6 +841,17 @@ fi
 if [ -n "$PCI_DEVICE" ]; then
     enable_pci_device
 fi
+# fnirsi1013d only for the same reason: it is the variant with the disk
+# tooling and the disk group, and a raw disk must not land next to another
+# variant's privileges (rootless DinD's SYS_ADMIN could mount it) by accident.
+if [ "$VARIANT" != fnirsi1013d ] && [ -n "$USB_DISK" ]; then
+    echo "Error: --usb-disk is only valid with the fnirsi1013d variant" >&2
+    usage
+fi
+USB_DISK_NODE=""
+if [ -n "$USB_DISK" ]; then
+    enable_usb_disk
+fi
 if [ "$KMOD" = true ]; then
     enable_kmod
 fi
@@ -656,6 +866,9 @@ if [ "$RAW_IO" = true ]; then
 fi
 if [ -n "$PCI_DEVICE" ]; then
     echo "PCI device: $PCI_DEVICE (its V4L2/ALSA nodes, where present, are passed through)"
+fi
+if [ -n "$USB_DISK" ]; then
+    echo "USB disk: $USB_DISK ($USB_DISK_NODE) as /dev/usbdisk, raw read/write -- relaunch after any re-plug; do not mount it on the host meanwhile"
 fi
 # Printed on every --kmod launch for the same reason as the raw-I/O line.
 if [ "$KMOD" = true ]; then
@@ -687,7 +900,8 @@ unset _name
 # it must never be listed in a tool-sheet "## Environment" table under
 # resources/tools: it is unset at build time, so check-tools.sh would fail.
 # CLAUDE_ENV_KMOD and CLAUDE_ENV_PCI_DEVICE (empty when not given) follow the
-# same rule; kmod-nodes reads both.
+# same rule; kmod-nodes reads both. CLAUDE_ENV_USB_DISK (the USB ID, empty
+# when not given) likewise.
 docker run -it --rm \
     -v "$ABSOLUTE_PATH:/workspace" \
     -v "$PERSIST_DIR/.serena:/home/codeuser/.serena" \
@@ -700,6 +914,7 @@ docker run -it --rm \
     -e "CLAUDE_ENV_RAW_IO=$RAW_IO" \
     -e "CLAUDE_ENV_KMOD=$KMOD" \
     -e "CLAUDE_ENV_PCI_DEVICE=$PCI_DEVICE" \
+    -e "CLAUDE_ENV_USB_DISK=$USB_DISK" \
     -p 24282:24282 \
     --init \
     "${DEVICE_ARGS[@]}" \

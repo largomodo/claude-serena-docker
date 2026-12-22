@@ -23,6 +23,7 @@ specific agent.
 | `gowin.md` | Yosys/nextpnr/Apicula/openFPGALoader rows | Changing the gowin toolchain |
 | `kicad.md` | kicad-cli/kicad-3dmodels/freeroute rows plus the kicad MCP server | Changing the kicad toolchain |
 | `arduino.md` | arduino-cli/avr-gcc/avrdude/simavr/clangd rows plus ARDUINO_DIRECTORIES_* variables for the arduino variant | Changing the arduino toolchain |
+| `fnirsi1013d.md` | fdisk/mtools/binwalk/sunxi-tools/ARM toolchain/radare2/clangd rows for the fnirsi1013d variant | Changing the fnirsi1013d toolchain |
 | `android.md` | Ghidra/REA/JADX/Apktool/SDK/Frida/mitmdump/blutter/Cpp2IL rows, GHIDRA/ANDROID/ADB_HOST_SERVER variables and the `rea` MCP server for the android variant; two-column Tools table to fit the token cap | Changing the android toolchain |
 | `image-dev.md` | `docker` rows for the image-dev variant | Changing the image-dev toolchain |
 | `java-docker-notes.md` | Quarkus/Testcontainers/memory detail (read on demand) | Debugging java-docker container-died errors, dev mode connectivity |
@@ -33,4 +34,5 @@ specific agent.
 | `kicad-notes.md` | Library tables, 3D models, JLCPCB DB, autoroute pipeline, kicad-cli specifics, MCP backend detail (read on demand) | Autorouting, scripting pcbnew, fixing a missing pcbnew module, a bare render, a JLCPCB lookup, an ERC library error |
 | `arduino-notes.md` | FQBN/bootloader, serial, compile-database and simavr recipes (read on demand) | Uploading to a Nano, a sync error, an .ino sketch Serena does not index, running firmware without a board |
 | `android-notes.md` | Host adb server and relay, frida-server, mitmproxy, blutter, Unity and REA Android tool detail (read on demand; mirrors README android Troubleshooting) | Connecting a device, capturing traffic, running blutter or Cpp2IL |
+| `fnirsi1013d-notes.md` | `/dev/usbdisk` rules (image first, stale nodes, host mounts, repartitioning), imaging/FAT/disassembly recipes, what is out of reach (read on demand; mirrors README `--usb-disk` and fnirsi1013d Troubleshooting) | Reading or writing the USB disk, a failed partition re-read, I/O errors after a re-plug |
 | `c-kmod-notes.md` | Kernel-module reload loop, `--kmod` rules and risks, host-only steps (PipeWire, per-device sysfs, recovery), compile-database recipe (read on demand; mirrors README `--kmod` and `--pci-device` and c-kmod Troubleshooting) | Loading or unloading a module, a busy module, missing device nodes after a reload, a failing module build |

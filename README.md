@@ -1,6 +1,6 @@
 # Claude Code / Pi & Serena Environment
 
-A containerized development environment integrating an agent CLI, either Anthropic's **Claude Code** (default) or the **Pi** coding agent, with the **Serena** autonomous coding agent, supporting 14 domain-specific variants. The agent CLI is the *harness*, selected at build and launch with `--harness <name>`.
+A containerized development environment integrating an agent CLI, either Anthropic's **Claude Code** (default) or the **Pi** coding agent, with the **Serena** autonomous coding agent, supporting 15 domain-specific variants. The agent CLI is the *harness*, selected at build and launch with `--harness <name>`.
 
 This project orchestrates an ephemeral runtime that provisions tool configuration, language servers, and authentication persistence automatically, eliminating environment drift between host and agent.
 
@@ -37,6 +37,7 @@ This project orchestrates an ephemeral runtime that provisions tool configuratio
 | `kicad`   | KiCad PCB/EDA design        | Python (no KiCad LSP)                | KiCad 9, KiCAD-MCP-Server (headless SWIG backend), freerouting, on-demand 3D models (`kicad-3dmodels`) |
 | `arduino` | Arduino Nano / AVR firmware | C/C++ → Python → Go → Rust → TS (.ino not detected) | arduino-cli 1.2.2 + arduino:avr 1.8.8 core, gcc-avr, avr-libc, avrdude, simavr, minicom, clangd |
 | `android` | Android app reverse engineering | Binary (apk/aab/dex/so) — no Serena project | Ghidra 12.2, REA MCP server (JADX, Apktool, adb, Frida, mitmdump providers), JADX, Apktool, SDK build-tools, Frida, mitmproxy, blutter, hermes-dec, Cpp2IL, Il2CppDumper |
+| `fnirsi1013d` | FNIRSI-1013D oscilloscope (Allwinner F1C100S) firmware work | C/C++ → Python → Go → Rust → TS | fdisk, parted, mtools, dosfstools, binwalk, sunxi-tools, u-boot-tools, dtc, squashfs-tools, gcc-arm-none-eabi, gdb-multiarch, radare2, clangd; optional raw read/write on one USB disk (`--usb-disk`) |
 
 Default FQBN targets Optiboot-bootloader boards (most genuine Nanos); ATmegaBOOT
 clones need the `cpu=atmega328old` variant -- see Troubleshooting's "arduino:
@@ -73,7 +74,7 @@ Pi has no image default model. With only `OPENROUTER_API_KEY` set, Pi starts on 
 ### 2. Build
 Build the image using the host's UID/GID context:
 ```bash
-# Build the common image, the harness base image, then all 14 variants
+# Build the common image, the harness base image, then all 15 variants
 ./build.sh [--harness <name>] [tag]
 
 # Same, for a single variant
@@ -97,7 +98,7 @@ Build the image using the host's UID/GID context:
 ### 3. Launch
 Mount a local project directory to the container's workspace:
 ```bash
-./launch.sh [--harness <name>] [--raw-io] [--kmod] [--pci-device <bdf>] <variant> /path/to/your/project [tag]
+./launch.sh [--harness <name>] [--raw-io] [--kmod] [--pci-device <bdf>] [--usb-disk <vid:pid>] <variant> /path/to/your/project [tag]
 ```
 
 `--harness <name>` (default `claude`) selects the image family `<name>-env-<variant>` and the state folder `.<name>project/`; like `--raw-io` it is command-line only, so a `HARNESS` line in `.env` cannot redirect a launch. Pi: `./launch.sh --harness pi <variant> /path/to/your/project`.
@@ -128,6 +129,24 @@ The `c-kmod` variant builds an out-of-tree kernel module against the host's runn
 - A dev load uses none of the options the host keeps in `/etc/modprobe.d/sc0710.conf`; pass them with `make load LOAD_ARGS="..."`. A host reboot (or `sudo sc0710-cli --restart` on the host) brings back the installed driver.
 
 The reload loop inside the container is `make && make unload && make load && kmod-nodes`; `kmod-compdb` writes a `compile_commands.json` for clangd/Serena after the first `make`. Details are in `resources/tools/c-kmod-notes.md`, which mirrors this section and the `c-kmod:` Troubleshooting entries (edit both).
+
+#### `--usb-disk` (fnirsi1013d variant)
+
+The `fnirsi1013d` variant is for firmware work (analysis, backup, upgrade) on the FNIRSI-1013D tablet oscilloscope, an Allwinner F1C100S device that shows up as a USB mass-storage disk reporting USB ID `0483:5720` ("F1C100S XiaoTaoQi Disk", about 922 MiB, one FAT partition). `--usb-disk <vid:pid>` hands that one disk to the container for raw read/write. It is accepted only with `fnirsi1013d`, in any position, and only on the command line (never `.env`). The lookup reads the machine `launch.sh` runs on, so the Docker daemon must be local and rootful.
+
+```bash
+./launch.sh fnirsi1013d ~/re/fnirsi-1013d                      # image files only
+./launch.sh --usb-disk 0483:5720 fnirsi1013d ~/re/fnirsi-1013d # plus the device's disk as /dev/usbdisk
+```
+
+- **How the disk is found:** by USB vendor:product ID through sysfs, never by `sdX` letter. Inside the container the whole disk is always `/dev/usbdisk` and partition *n* is `/dev/usbdisk<n>`. Plug the device in before launching; the nodes are a snapshot taken at container start.
+- **What is granted:** `--device` for the disk and each of its partitions, which adds a cgroup rule for exactly those device numbers. No capability, no `--privileged`, no wildcard over the `sd` major, so no other disk of the host can be reached or have a node created for it. The nodes are passed `:rw`, without `mknod` permission. `codeuser` opens them through the `disk` group (GID 6 on Debian/Ubuntu hosts and in the image); `sudo` is not needed, and the group is a convenience rather than a barrier, since root in the container opens them regardless.
+- **Refusals:** the launch stops when no disk with that ID is plugged in, when two USB devices report it (`0483:5720` is ST's generic mass-storage ID; unplug one), when one device exposes several disks (a multi-slot card reader) and it is not exactly one of them that holds a medium, or when the host uses the disk or one of its partitions: mounted, held by LUKS/LVM/md, or active swap. A rootless or userns-remapped Docker daemon is refused too: it cannot pass a host disk. The last group matters most: a raw write under a mounted filesystem corrupts it, and desktop sessions auto-mount the FAT partition on plug-in. Unmount with `udisksctl unmount -b /dev/sdX1`.
+- **Install the udev rule:** the check is a snapshot. It sees only the mount namespace `launch.sh` runs in (not a mount made inside a toolbox or sandbox), does not notice a loop device set up on the disk, and cannot stop a later mount. The host's udev usually re-reads the partition table when a writer closes the whole disk, and a desktop automounter may then mount the partition while the container is still working. `resources/udev/99-usb-disk-noautomount.rules` (install once, see `resources/udev/README.md`) marks the device as not to be auto-mounted, which udisks2 clients such as GNOME's gvfs honour; `launch.sh` warns when the disk carries no such opt-out.
+- **During the session:** do not mount the disk on the host, and relaunch after any unplug, re-plug or device reset. The container's nodes stay bound to the kernel's device numbers, which after a re-plug belong to nothing or, if another disk was plugged in meanwhile, to that disk.
+- **Limits:** the container cannot `mount` or use loop devices (no `CAP_SYS_ADMIN`); FAT is read and written with mtools on the raw node. For the same reason the container cannot re-read a rewritten partition table; the host usually does it once the writer closes the disk, after which the partition nodes may be stale: re-plug and relaunch. The whole disk and a partition have separate kernel caches and `sync` does not reconcile them: after writing through one node, read through the other only with direct I/O (`dd iflag=direct`), or stay on one node. Vendor SCSI commands (SG_IO beyond the standard set) additionally need `--raw-io`, `sudo` and `sg3-utils`, which is not in the image. The USB bus is not passed, so `sunxi-fel` cannot reach a device in FEL mode.
+
+Anything in the container, an agent included, can overwrite the whole disk. Take an image first (`dd if=/dev/usbdisk of=disk-orig.img bs=4M status=progress`, then `sha256sum` it) and keep an untouched copy. `echo $CLAUDE_ENV_USB_DISK` inside the container prints the ID it was launched with. Recipes are in `resources/tools/fnirsi1013d-notes.md`, which mirrors this section and the `fnirsi1013d:` Troubleshooting entries (edit both).
 
 On startup, the container:
 1. Runs the harness's provisioning (claude: pulls claude-config from GitHub; pi: creates `~/.pi/agent`)
@@ -172,7 +191,7 @@ If no source files are detected, or you need a different language than the one a
 ```bash
 serena project create --language <lang> --index
 ```
-> **Note:** For java/c/c-pico/c-kmod/68k/arduino variants, if indexing fails with a timeout error on first use, run `serena project index` again — LSP servers require a warm-up period on first launch.
+> **Note:** For java/c/c-pico/c-kmod/68k/arduino/fnirsi1013d variants, if indexing fails with a timeout error on first use, run `serena project index` again — LSP servers require a warm-up period on first launch.
 
 > **Note:** For the gowin variant, Serena detects Python helper/testbench scripts only. No Verilog LSP is available; use Gowin EDA or Yosys directly for HDL synthesis and simulation.
 
@@ -438,6 +457,21 @@ Mirrored in resources/tools/arduino-notes.md (edit both)
 apt's `avr-gcc` (14.2) sits on PATH for bare-metal projects and ELF inspection (`avr-size`, `avr-objdump`); arduino-cli always compiles and flashes with the `arduino:avr` core's own bundled avr-gcc, shown by `arduino-cli compile -v` printing a path under `/opt/arduino15/packages/arduino/tools/avr-gcc/`.
 Mirrored in resources/tools/arduino-notes.md (edit both)
 
+**fnirsi1013d: `launch.sh` refuses with "is mounted on the host"**
+- The desktop auto-mounted the device's FAT partition. `udisksctl unmount -b /dev/sdX1` (the message names the node), then launch again.
+- To stop it for good, install `resources/udev/99-usb-disk-noautomount.rules` and re-plug (see `resources/udev/README.md`).
+- Mirrored in resources/tools/fnirsi1013d-notes.md (edit both)
+
+**fnirsi1013d: `/dev/usbdisk` missing, "Permission denied", or I/O errors**
+- Missing, and `echo $CLAUDE_ENV_USB_DISK` prints nothing: the container was launched without `--usb-disk`. Devices are fixed at creation; exit and relaunch with `./launch.sh --usb-disk <vid:pid> fnirsi1013d <path>`.
+- "Permission denied": `ls -ln /dev/usbdisk` should show group 6 (`disk`). A host that owns `/dev/sd*` with another group needs `sudo` inside the container; `launch.sh` refuses a rootless or userns-remapped Docker daemon, which cannot pass the node at all.
+- I/O errors, or `blockdev --getsize64 /dev/usbdisk` no longer matches: the device was re-plugged or reset and the nodes are stale. Stop writing, exit and relaunch.
+- Mirrored in resources/tools/fnirsi1013d-notes.md (edit both)
+
+**fnirsi1013d: `fdisk`/`sfdisk` says re-reading the partition table failed**
+- Expected: BLKRRPART needs `CAP_SYS_ADMIN`, which the container does not have. The table was written. The host's udev usually re-reads it once the writer closes the disk, so the `/dev/usbdisk<n>` nodes may point at partitions that moved or are gone, and new partitions have no node. Re-plug the device and relaunch.
+- Mirrored in resources/tools/fnirsi1013d-notes.md (edit both)
+
 **android: host adb server and relay**
 The container has no devices and no privileges; `adb` and Frida reach devices through the host's adb server via a socat relay `127.0.0.1:5037` -> `$ADB_HOST_SERVER` (default `host.docker.internal:5037`, overridable in the host shell or `.env`) started by `init-workspace.sh`. On the host run `adb kill-server; adb -L tcp:<docker0-ip>:5037 server nodaemon &` (docker0 IP from `ip -4 addr show docker0`, usually 172.17.0.1); `adb -a` also works but binds every interface and needs a firewall rule. A server bound to docker0 is reachable, unauthenticated, from every container on the default bridge and from local processes, so start it only for dynamic sessions and `adb kill-server` afterwards; an optional host firewall rule can limit tcp/5037 on docker0. If the host server is down or not bound to the docker0 IP, socat still accepts locally and closes after its upstream connect fails, so `adb devices` shows a connection/protocol error instead of "daemon not running". Check `ss -ltn | grep 5037` on the host, `echo $ADB_HOST_SERVER` and `getent hosts host.docker.internal` in the container, and `.<harness>project/adb-relay.log`.
 socat dials the host server per connection, so the relay starts cleanly even when the host server is down. The relay exists because Frida's adb client ignores `ADB_SERVER_SOCKET` and dials 127.0.0.1:5037, so setting that variable alone would leave Frida without a device path.
@@ -564,7 +598,7 @@ Under the claude harness `.claude.json` uses two-mode persistence (pi persists e
 
 ### Configuration
 
-- **Serena config templates**: `resources/config/serena_config.java.yml` (java, java-docker, java-angular; upstream JDT-LS settings), `serena_config.cpp.yml` (c, c-pico, c-kmod, arduino; clangd via `ls_path`), `serena_config.auto.yml` (every other variant). `init-workspace.sh` copies the variant's template to `~/.serena/serena_config.yml` on every launch, so template changes ship with the image
+- **Serena config templates**: `resources/config/serena_config.java.yml` (java, java-docker, java-angular; upstream JDT-LS settings), `serena_config.cpp.yml` (c, c-pico, c-kmod, arduino, fnirsi1013d; clangd via `ls_path`), `serena_config.auto.yml` (every other variant). `init-workspace.sh` copies the variant's template to `~/.serena/serena_config.yml` on every launch, so template changes ship with the image
 - **Claude config** (claude harness): Pulled from `github.com/largomodo/claude-config` (fork of `solatis/claude-config`)
 - **REA MCP server and skill** (x86, 68k, android): `init-workspace.sh` registers `rea mcp` with the image ENV variables named by `REA_MCP_ENV_VARS` in the variant case table (`GHIDRA_INSTALL_DIR` for x86 and 68k; android adds the four `REA_*` provider paths) and `REA_MCP_INPUT_SCHEMA_PROFILE=compact` (remove-then-add on every launch, like Serena) and copies REA's bundled `reverse-engineer-anything` skill from `/opt/rea` into `~/.claude/skills`, next to the claude-config skills. The skill is not added to claude-config: that repository must stay mergeable with upstream and the copy must track the REA version baked into the image, so it is refreshed per launch and left untracked in the checkout (`git pull --rebase` never touches it; claude-config's allowlist `.gitignore` shows it under `git status` until that repository ignores `skills/reverse-engineer-anything/` itself). See Troubleshooting "x86 / 68k: REA tools don't appear"
 - **Claude managed settings** (claude harness): `harness/claude/managed-settings.json` is copied to `/etc/claude-code/managed-settings.json` in the claude-env-base image. Claude Code reads this path on every startup and it outranks user/project/local settings, so these defaults apply to every variant and every mounted project regardless of the persisted `~/.claude/settings.json`. Currently: Artifact tool disabled (`enableArtifact: false` plus a `permissions.deny` rule for `Artifact`), the built-in WebFetch tool denied (`permissions.deny` rule for `WebFetch`; page fetching goes through `trafilatura` from the cli-tools venv instead, so the session receives locally extracted page text rather than a summary produced by a second model), the claude.ai session link omitted from commits (`attribution.sessionUrl: false`), and the classic terminal renderer selected (`tui: default`; the fullscreen renderer captures the mouse, which breaks native text selection, and because managed settings win, `/tui fullscreen` inside a session does not stick). WebSearch is unaffected. Verify inside a session with `/status` (the `Setting sources` line names the managed file).

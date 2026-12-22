@@ -270,6 +270,19 @@ services:
         BASE_TAG: ${BASE_TAG:-latest}
     image: ${HARNESS:-claude}-env-arduino:${BASE_TAG:-latest}
 
+  # No pins: every tool is an apt package. The device's disk comes from the
+  # host at launch (launch.sh --usb-disk), not from the image.
+  fnirsi1013d:
+    build:
+      context: .
+      dockerfile: Dockerfile.fnirsi1013d
+      args:
+        USER_UID: ${USER_UID:-1000}
+        USER_GID: ${USER_GID:-1000}
+        BASE_IMAGE: ${HARNESS:-claude}-env-base
+        BASE_TAG: ${BASE_TAG:-latest}
+    image: ${HARNESS:-claude}-env-fnirsi1013d:${BASE_TAG:-latest}
+
   # Android reverse engineering. Every curl-fetched artifact is pinned by
   # version and full sha256 below (verified 2026-10-22 by downloading each into
   # its own empty directory; jadx, jadx-headless-mcp and platform-tools

@@ -69,7 +69,7 @@ count needs no network. The command above is for measuring while editing.
 Ownership split: claude-env owns sheet content, claude-config owns only
 the import hook line -- claude-config is also used on plain hosts and must
 stay mergeable with upstream. Two-layer concat: `base.md` plus one
-`<variant>.md` avoids fourteen independent copies of the shared toolchain.
+`<variant>.md` avoids fifteen independent copies of the shared toolchain.
 `check-tools.sh` has no skip flag: a mismatch always means either the
 Dockerfile dropped a tool or the sheet names a phantom, and the fix is a
 one-line edit either way. It also stays in the final image so it doubles
@@ -84,7 +84,7 @@ instead.
 
 A visible mirror pointer (each notes file names its source; each mirrored
 source location names the notes file) is the cheapest edit-time guard for
-prose that is not machine-checked: nine variants' sheets are imported into
+prose that is not machine-checked: ten variants' sheets are imported into
 every session while their source directories (README.md, resources/snippets)
 are not, so an editor of either side needs a pointer to the other to keep
 them in sync.
@@ -143,6 +143,7 @@ Notes-file source map (edit-time pointers only, not machine-checked):
 | `rea-notes.md` | README.md Troubleshooting `x86 / 68k / android:` subsections (one notes file staged by three variants) |
 | `c-kmod-notes.md` | README.md Usage > 3. Launch `--kmod` and `--pci-device` section and Troubleshooting `c-kmod:` subsections; staged by Dockerfile.c-kmod with c-kmod.md |
 | `android-notes.md` | README.md Troubleshooting `android:` subsections (host adb server and relay, frida-server and mitmproxy, blutter/Il2CppDumper/JADX timeouts); staged by Dockerfile.android with android.md |
+| `fnirsi1013d-notes.md` | README.md Usage > 3. Launch `--usb-disk` section and Troubleshooting `fnirsi1013d:` subsections; staged by Dockerfile.fnirsi1013d with fnirsi1013d.md |
 
 Renaming or removing both machine-checked headings from a sheet does not silently disable the check: check-tools.sh treats zero checked tokens across all concatenated files as a failure and names the sheet responsible.
 

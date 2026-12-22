@@ -1,0 +1,81 @@
+# FNIRSI-1013D firmware variant.
+# Written for firmware work on the FNIRSI-1013D tablet oscilloscope, an
+# Allwinner F1C100S (ARM926EJ-S) device that enumerates as a USB
+# mass-storage disk: image and restore the disk, take its partitions and
+# filesystems apart without mounting, unpack and disassemble what is on it,
+# and build ARM payloads. The disk itself arrives through launch.sh
+# --usb-disk <vid:pid> as /dev/usbdisk (see README `--usb-disk`).
+#
+# Key decisions:
+# - Every tool is an apt package: nothing here is version-sensitive enough to
+#   justify a pin with checksum plumbing, and apt tracks Ubuntu security
+#   updates. The compose service therefore carries no variant args.
+# - No Ghidra/REA: radare2 and arm-none-eabi-objdump cover ARMv5 disassembly
+#   at a fraction of the image size; the Ghidra stack can be added later from
+#   the shared install scripts the way x86 does it.
+# - No mount tooling and no loop devices: the container has no CAP_SYS_ADMIN,
+#   so FAT access goes through mtools on the raw node and other filesystems
+#   are unpacked from an image file (unsquashfs, binwalk).
+# - sunxi-fel is installed with the rest of sunxi-tools but has no USB bus to
+#   talk to: launch.sh passes one block device, not /dev/bus/usb. Only the
+#   offline tools (sunxi-bootinfo, sunxi-fexc) are listed in the tool sheet.
+#
+# Named for the device it serves. The toolchain itself (sunxi-tools plus the
+# bare-metal ARM toolchain and disk tools) fits any F1C100S device with a
+# USB mass-storage disk, and --usb-disk takes any USB ID.
+ARG BASE_IMAGE=claude-env-base
+ARG BASE_TAG=latest
+FROM ${BASE_IMAGE}:${BASE_TAG}
+
+USER root
+
+# Disk and filesystem: fdisk (fdisk, sfdisk), parted, dosfstools (fsck.fat,
+#   mkfs.fat), mtools (FAT file access on a raw node or image).
+# Firmware: binwalk, sunxi-tools, u-boot-tools (mkimage, dumpimage),
+#   device-tree-compiler (dtc), squashfs-tools (unsquashfs), xxd.
+# Code: gcc-arm-none-eabi with newlib, gdb-multiarch, radare2, clangd.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    fdisk \
+    parted \
+    dosfstools \
+    mtools \
+    binwalk \
+    sunxi-tools \
+    u-boot-tools \
+    device-tree-compiler \
+    squashfs-tools \
+    xxd \
+    gcc-arm-none-eabi \
+    libnewlib-arm-none-eabi \
+    gdb-multiarch \
+    radare2 \
+    clangd \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+
+# disk (GID 6 on Debian/Ubuntu) owns the host's /dev/sd* nodes, and docker
+# --device copies owner, group and mode into the container, so membership
+# lets codeuser open /dev/usbdisk without sudo. It grants nothing else: the
+# only block nodes in the container are the ones launch.sh --usb-disk passes.
+RUN usermod -aG disk codeuser
+
+# clangd (apt, listed above) is Serena's C/C++ language server for payload
+# and tool sources; serena_config.cpp.yml points ls_path at it.
+COPY resources/config/serena_config.cpp.yml /usr/local/share/claude-env/serena_config.yml
+RUN chown codeuser:codeuser /usr/local/share/claude-env/serena_config.yml
+
+# Tool sheet + notes: concatenated with base.md and verified by check-tools.sh.
+COPY --chown=codeuser:codeuser resources/tools/fnirsi1013d.md /usr/local/share/claude-env/tools/fnirsi1013d.md
+COPY --chown=codeuser:codeuser resources/tools/fnirsi1013d-notes.md /usr/local/share/claude-env/tools/fnirsi1013d-notes.md
+
+USER codeuser
+
+ENV VARIANT=fnirsi1013d
+
+# Must stay the last RUN, after USER codeuser and after every ENV line. The
+# sheet is imported into every agent session; the check keeps it honest.
+RUN cat /usr/local/share/claude-env/tools/base.md /usr/local/share/claude-env/tools/fnirsi1013d.md > /usr/local/share/claude-env/claude-env.md && \
+    check-tools.sh /usr/local/share/claude-env/claude-env.md
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD $HARNESS_CMD --version && python --version || exit 1

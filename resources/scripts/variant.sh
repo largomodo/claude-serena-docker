@@ -110,7 +110,10 @@ case "${VARIANT:-}" in
     # recipe in arduino-notes.md is the manual step.
     # c-kmod indexes a kernel module's sources; clangd needs the compile
     # database kmod-compdb writes after the first `make` (c-kmod-notes.md).
-    c|c-pico|arduino|c-kmod)
+    # fnirsi1013d indexes the C sources of payloads and host tools written next to
+    # the firmware under analysis; the firmware images themselves are opened
+    # with binwalk/radare2, not Serena.
+    c|c-pico|arduino|c-kmod|fnirsi1013d)
         # clangd is baked (apt) and referenced by ls_path, so 2 attempts cover indexing alone.
         LANG_GLOBS=(
             "cpp:*.c"

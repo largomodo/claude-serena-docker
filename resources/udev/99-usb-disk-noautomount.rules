@@ -1,0 +1,8 @@
+# Host-side rule for ./launch.sh --usb-disk 0483:5720 fnirsi1013d <path>.
+# Stops udisks2 (GNOME/KDE automounter) from mounting the F1C100S USB
+# mass-storage disk on plug-in, so launch.sh does not refuse the launch and
+# nothing on the host has the FAT partition mounted while the container
+# writes the raw device. The disk stays visible and can be mounted by hand.
+# 0483:5720 is ST's generic mass-storage ID; other devices reporting it are
+# covered too. Install: see resources/udev/README.md.
+SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="0483", ENV{ID_MODEL_ID}=="5720", ENV{UDISKS_AUTO}="0"
