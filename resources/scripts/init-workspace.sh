@@ -199,7 +199,7 @@ serena_index_with_retry() {
     local attempt=1
     local delay=5
 
-    while [ $attempt -le $max_attempts ]; do
+    while [ "$attempt" -le "$max_attempts" ]; do
         echo "  Indexing attempt $attempt of $max_attempts..."
         if serena project index 2>&1; then
             relocate_serena_index_logs
@@ -207,7 +207,7 @@ serena_index_with_retry() {
             return 0
         fi
 
-        if [ $attempt -lt $max_attempts ]; then
+        if [ "$attempt" -lt "$max_attempts" ]; then
             echo "  Indexing failed (LSP cold-start timeout). Retrying in ${delay}s..."
             sleep "$delay"
         fi

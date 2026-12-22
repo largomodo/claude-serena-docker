@@ -213,7 +213,7 @@ On startup, the container:
 
 Once ready, you can interact via:
 *   **Interactive Shell:** The container drops you into `bash`.
-*   **Agent CLI:** Run `claude` (or `pi` under `--harness pi`) to start a session. Serena is already registered as an MCP tool.
+*   **Agent CLI:** Run `claude` (or `pi` under `--harness pi`, `codex` under `--harness codex`) to start a session. Serena is already registered as an MCP tool.
 
 The Serena web dashboard is available at `http://localhost:24282/dashboard/`. It listens on 0.0.0.0 inside the container (`launch.sh` publishes the port) and Serena runs with the REPL agent interface, so it exposes exactly two tools, `mcp__serena__serena_repl` and `mcp__serena__initial_instructions`; every operation is a facade method inside REPL code (`s.lsp.find_symbol`, `s.edit.replace_content`, ...), and per-operation names such as `mcp__serena__find_symbol` do not exist. The claude-config agents and conventions are written for this interface.
 
@@ -673,7 +673,7 @@ Variant Dockerfiles, tool sheets and notes need no change: they build FROM `${HA
 1. **Build time** (`Dockerfile.base`, `harness/<name>/Dockerfile`, `Dockerfile.<variant>`): `agent-env-common` installs shared infrastructure and no harness; the harness image adds the agent CLI, its hook file and `ENV HARNESS` / `HARNESS_CMD`; the variant image adds domain toolchain and copies variant-specific Serena config. `VARIANT` env var is baked in. The last `RUN` concatenates `resources/tools/base.md` with the variant's tool sheet into `/usr/local/share/claude-env/claude-env.md` and runs `check-tools.sh` against it, failing the build on a mismatch.
    - **image-dev / java-docker exception**: `start-dockerd.sh` replaces `init-workspace.sh` as the ENTRYPOINT, shared by both variants. It starts `dockerd-rootless.sh` as codeuser with its output redirected to `/run/user/<uid>/dockerd.log`, polls until the daemon is ready, then execs `init-workspace.sh` to complete the standard init flow.
 2. **Runtime entry** (`resources/scripts/init-workspace.sh`): The ENTRYPOINT script sources `harness.sh` and `variant.sh`, derives `PERSIST_DIR` from `HARNESS`, runs `harness_provision` (claude: clones/updates claude-config and copies the staged tool sheet to `~/.claude/claude-env.md`; pi: copies it to `~/.pi/agent/APPEND_SYSTEM.md`; either aborts the launch if the image has no sheet), copies Serena config templates, auto-detects project language, indexes via Serena, and registers the MCP server.
-3. **Interactive session**: Drops into bash; user runs `claude` (or `pi`) to start AI-assisted coding.
+3. **Interactive session**: Drops into bash; user runs `claude` (or `pi`, `codex`) to start AI-assisted coding.
 
 **java-docker startup and Testcontainers path** — the DinD exception above, extended with the Quarkus/Testcontainers path a `mvn test` takes once the container is running:
 

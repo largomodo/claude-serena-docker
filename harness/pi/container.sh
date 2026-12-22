@@ -127,6 +127,7 @@ harness_mcp_register() {
     fi
     while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
         pair="$1"
+        # shellcheck disable=SC2016 # the pattern matches a literal ${
         case "$pair" in
             *'${'*)
                 warn "MCP $name: refusing env ${pair%%=*}: value contains \${"
