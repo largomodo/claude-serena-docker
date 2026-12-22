@@ -115,6 +115,7 @@ launch() {
 
 vec_tokens() { tr '\0' '\n' < "$RUN_FILE"; }
 # e_names: every token after -e, as NAME or NAME=VALUE.
+vec_has() { vec_tokens | grep -qxF -- "$1"; }
 e_names() { vec_tokens | awk 'prev == "-e" { print } { prev = $0 }'; }
 e_has() { e_names | grep -qxF -- "$1"; }
 e_has_name() { e_names | grep -q -- "^$1\(=\|$\)"; }
@@ -225,6 +226,7 @@ cell_error_exits() {
     check "-h with a broken .env: exit 1" test "$args" -eq 1
     check "-h with a broken .env: usage text" err_has "Usage:"
     check "-h with a broken .env: claude provider line" err_has "claude: anthropic gateway openrouter (default: anthropic)"
+    check "-h with a broken .env: opencode provider line" err_has "opencode: gateway openrouter (default: openrouter)"
 }
 
 cell_last_provider_guard() {
@@ -470,6 +472,104 @@ cell_codex_openrouter() {
     write_env
 }
 
+cell_opencode_openrouter() {
+    local suffix
+    write_env
+    new_project
+    launch --harness opencode c "$P"
+    assert_launched "opencode/openrouter"
+    check "opencode/openrouter: key forwarded" e_has_name OPENROUTER_API_KEY
+    check "opencode/openrouter: shell value wins over .env" test "$(forwarded_value OPENROUTER_API_KEY)" = shell-openrouter-secret
+    check "opencode/openrouter: model forwarded" e_has_name OPENROUTER_OPENCODE_MODEL
+    check "opencode/openrouter: alias default" test "$(forwarded_value OPENROUTER_OPENCODE_MODEL)" = 'openrouter/~anthropic/claude-sonnet-latest'
+    check_not "opencode/openrouter: no gateway key" e_has_name GATEWAY_API_KEY
+    check_not "opencode/openrouter: no gateway URL" e_has_name GATEWAY_BASE_URL
+    check_not "opencode/openrouter: no OAuth token" e_has_name CLAUDE_CODE_OAUTH_TOKEN
+    check_not "opencode/openrouter: no catalogue-fetch pair" e_has_name OPENCODE_DISABLE_MODELS_FETCH
+    check "opencode/openrouter: provider variable" e_has CLAUDE_ENV_PROVIDER=openrouter
+    check "opencode/openrouter: image" test "$(image_arg)" = opencode-env-c:latest
+    for suffix in config:/home/codeuser/.config/opencode data:/home/codeuser/.local/share/opencode state:/home/codeuser/.local/state/opencode; do
+        check "opencode/openrouter: mount ${suffix%%:*}" vec_has "$P/.opencodeproject/.opencode/$suffix"
+    done
+
+    write_env 'OPENROUTER_OPENCODE_MODEL=vendor/pinned'
+    new_project
+    launch --harness opencode c "$P"
+    assert_launched "opencode/openrouter pinned model"
+    check "opencode/openrouter: .env model wins over the default" test "$(forwarded_value OPENROUTER_OPENCODE_MODEL)" = vendor/pinned
+
+    write_env
+    new_project
+    sed -i '/OPENROUTER_API_KEY/d' "$TMP/repo/.env"
+    LAUNCH_ENV=(-u OPENROUTER_API_KEY)
+    launch --harness opencode c "$P"
+    LAUNCH_ENV=()
+    assert_refused "opencode/openrouter empty key" "OPENROUTER_API_KEY is empty"
+    check "opencode/openrouter empty key: fresh project untouched" dir_empty "$P"
+    write_env
+
+    new_project
+    FAKE_LABEL="" launch --harness opencode c "$P"
+    assert_launched "opencode/openrouter missing label, default provider"
+}
+
+cell_opencode_gateway() {
+    local v before after
+    write_env $'GATEWAY_MODELS=chat-a,chat-b[1m]\nGATEWAY_MESSAGES_MODELS=msg-a\nGATEWAY_OPENCODE_MODEL=gateway/chat-a'
+    new_project
+    launch --harness opencode --provider gateway c "$P"
+    assert_launched "opencode/gateway"
+    for v in GATEWAY_API_KEY GATEWAY_BASE_URL GATEWAY_MODELS GATEWAY_MESSAGES_MODELS GATEWAY_OPENCODE_MODEL; do
+        check "opencode/gateway: $v forwarded" e_has_name "$v"
+    done
+    check_not "opencode/gateway: no OpenRouter key" e_has_name OPENROUTER_API_KEY
+    check_not "opencode/gateway: no OAuth token" e_has_name CLAUDE_CODE_OAUTH_TOKEN
+    check "opencode/gateway: catalogue-fetch pair" e_has OPENCODE_DISABLE_MODELS_FETCH=1
+    check "opencode/gateway: provider variable" e_has CLAUDE_ENV_PROVIDER=gateway
+    check "opencode/gateway: key from the shell value" test "$(forwarded_value GATEWAY_API_KEY)" = shell-gateway-secret
+    check "opencode/gateway: list value passes through unglobbed" test "$(forwarded_value GATEWAY_MODELS)" = 'chat-a,chat-b[1m]'
+
+    write_env $'GATEWAY_MODELS=chat-a'
+    new_project
+    launch --harness opencode --provider gateway c "$P"
+    assert_launched "opencode/gateway without a model name"
+    check_not "opencode/gateway: unset GATEWAY_OPENCODE_MODEL not forwarded" e_has_name GATEWAY_OPENCODE_MODEL
+
+    write_env
+    new_project
+    launch --harness opencode --provider gateway c "$P"
+    assert_refused "opencode/gateway both lists empty" "GATEWAY_MODELS and GATEWAY_MESSAGES_MODELS are both empty"
+    check "opencode/gateway both lists empty: fresh project untouched" dir_empty "$P"
+
+    write_env $'GATEWAY_MODELS=chat-a\nGATEWAY_BASE_URL=https://gateway.invalid/v1'
+    new_project
+    launch --harness opencode --provider gateway c "$P"
+    assert_refused "opencode/gateway base URL" "GATEWAY_BASE_URL must be the gateway root URL"
+
+    write_env $'GATEWAY_API_KEY=\nGATEWAY_MODELS=chat-a'
+    LAUNCH_ENV=(-u GATEWAY_API_KEY)
+    new_project
+    launch --harness opencode --provider gateway c "$P"
+    LAUNCH_ENV=()
+    assert_refused "opencode/gateway empty key" "GATEWAY_API_KEY is empty"
+    write_env
+
+    new_project
+    mkdir -p "$P/.opencodeproject"
+    printf 'gateway\n' > "$P/.opencodeproject/.claude-env-provider"
+    before=$(snap "$P")
+    launch --harness opencode c "$P"
+    after=$(snap "$P")
+    assert_refused "opencode last-provider guard" "this project last used 'gateway'"
+    check "opencode last-provider guard: project byte-identical" test "$before" = "$after"
+
+    write_env 'GATEWAY_MODELS=chat-a'
+    new_project
+    FAKE_LABEL="" launch --harness opencode --provider gateway c "$P"
+    assert_refused "opencode/gateway missing label" "rebuild with ./build.sh --harness opencode latest c"
+    write_env
+}
+
 finish() {
     echo "$PASS passed, $FAIL failed"
     [ "$FAIL" -eq 0 ]
@@ -485,6 +585,8 @@ cell_claude_openrouter
 cell_pi_gateway
 cell_codex_gateway
 cell_codex_openrouter
+cell_opencode_openrouter
+cell_opencode_gateway
 cell_option_parsing
 cell_error_exits
 cell_last_provider_guard

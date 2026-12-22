@@ -2,6 +2,7 @@
 .claudeproject/
 .piproject/
 .codexproject/
+.opencodeproject/
 
 # Ghidra project files created by the snes variant via GHIDRA_PROJECTS_DIR bind mount
 .ghidra-projects/

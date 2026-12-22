@@ -1,6 +1,6 @@
-# Claude Code / Pi / Codex & Serena Environment
+# Claude Code / Pi / Codex / OpenCode & Serena Environment
 
-A containerized development environment integrating an agent CLI, Anthropic's **Claude Code** (default), the **Pi** coding agent or OpenAI's **Codex** CLI, with the **Serena** autonomous coding agent, supporting 15 domain-specific variants. The agent CLI is the *harness*, selected at build and launch with `--harness <name>`.
+A containerized development environment integrating an agent CLI, Anthropic's **Claude Code** (default), the **Pi** coding agent, OpenAI's **Codex** CLI or the **OpenCode** coding agent, with the **Serena** autonomous coding agent, supporting 15 domain-specific variants. The agent CLI is the *harness*, selected at build and launch with `--harness <name>`.
 
 This project orchestrates an ephemeral runtime that provisions tool configuration, language servers, and authentication persistence automatically, eliminating environment drift between host and agent.
 
@@ -8,7 +8,7 @@ This project orchestrates an ephemeral runtime that provisions tool configuratio
 
 *   **Docker** (tested with Docker Engine 24+; Docker Desktop also works)
 *   **Internet access** at container startup — the init script clones configuration from GitHub (`largomodo/claude-config`) on first launch and pulls updates on subsequent launches
-*   **Model provider credentials** — one credential for the provider you launch with (`anthropic` for Claude Code, `openrouter` for Pi, by default); see [Authentication](#authentication) below
+*   **Model provider credentials** — one credential for the provider you launch with (`anthropic` for Claude Code, `openrouter` for Pi and OpenCode, by default); see [Authentication](#authentication) below
 
 ## Core Components
 
@@ -18,6 +18,7 @@ This project orchestrates an ephemeral runtime that provisions tool configuratio
     *   **Claude Code:** CLI interface for Anthropic's models (harness `claude`, the default).
     *   **Pi:** `pi` CLI (npm `@earendil-works/pi-coding-agent`, pinned by `PI_VERSION` in `harness/pi/Dockerfile`) that reaches models through the provider chosen at launch, OpenRouter by default (harness `pi`).
     *   **Codex:** `codex` CLI (npm package, pinned by `CODEX_VERSION` in `harness/codex/Dockerfile`) that reaches models through the provider chosen at launch; `--provider` is required (harness `codex`).
+    *   **OpenCode:** `opencode` binary from the GitHub release tarball, pinned by `OPENCODE_VERSION` and per-architecture SHA-256 values in `harness/opencode/Dockerfile`; it reaches models through the provider chosen at launch, OpenRouter by default (harness `opencode`).
     *   **Serena:** Autonomous agent acting as an MCP (Model Context Protocol) server.
 
 ## Variants
@@ -44,7 +45,7 @@ Default FQBN targets Optiboot-bootloader boards (most genuine Nanos); ATmegaBOOT
 clones need the `cpu=atmega328old` variant -- see Troubleshooting's "arduino:
 upload fails" entry.
 
-Each image also ships a tool sheet (`resources/tools/`) delivered to every agent session inside the container by the harness (Claude Code imports it through `@claude-env.md`; Pi appends it to its system prompt).
+Each image also ships a tool sheet (`resources/tools/`) delivered to every agent session inside the container by the harness (Claude Code imports it through `@claude-env.md`; Pi appends it to its system prompt; OpenCode reads it as `~/.config/opencode/AGENTS.md`).
 
 ## Usage
 
@@ -81,13 +82,15 @@ Variables read from `.env` (or the shell; a shell value wins). `launch.sh` forwa
 | `CLAUDE_CODE_OAUTH_TOKEN` | Claude subscription token | claude/anthropic |
 | `GATEWAY_API_KEY` | The single bearer key of the company LLM gateway | claude/gateway |
 | `GATEWAY_BASE_URL` | Gateway root, no trailing slash and no `/v1`; each harness appends its own suffix. Lives in `.env` only and is never printed | claude/gateway |
-| `GATEWAY_MODELS` | Comma-separated model IDs served on the Chat Completions route | pi/gateway |
-| `GATEWAY_MESSAGES_MODELS` | Comma-separated model IDs served on the Messages route | pi/gateway |
+| `GATEWAY_MODELS` | Comma-separated model IDs served on the Chat Completions route | pi/gateway, opencode/gateway |
+| `GATEWAY_MESSAGES_MODELS` | Comma-separated model IDs served on the Messages route | pi/gateway, opencode/gateway |
 | `GATEWAY_CODEX_MODEL` | Model Codex uses on the gateway | codex/gateway |
+| `GATEWAY_OPENCODE_MODEL` | Startup model OpenCode uses on the gateway, as `gateway/<id>` or `gateway-messages/<id>`; defaults to the first Messages ID, else the first Chat Completions ID | opencode/gateway |
 | `GATEWAY_{FABLE,OPUS,SONNET,HAIKU,SUBAGENT}_MODEL` | Model per Claude Code role | claude/gateway |
-| `OPENROUTER_API_KEY` | OpenRouter key | claude/openrouter, pi/openrouter, codex/openrouter |
+| `OPENROUTER_API_KEY` | OpenRouter key | claude/openrouter, pi/openrouter, codex/openrouter, opencode/openrouter (required) |
 | `OPENROUTER_{FABLE,OPUS,SONNET,HAIKU,SUBAGENT}_MODEL` | Model per Claude Code role; defaults to the `~anthropic/claude-*-latest[1m]` aliases | claude/openrouter |
 | `OPENROUTER_CODEX_MODEL` | Model Codex uses on OpenRouter; defaults to the `~openai/gpt-sol-latest` alias | codex/openrouter |
+| `OPENROUTER_OPENCODE_MODEL` | Startup model OpenCode uses on OpenRouter; defaults to `openrouter/~anthropic/claude-sonnet-latest` | opencode/openrouter |
 
 `--provider` is command-line only and one provider applies per launch: no `.env` line selects it, and a launch never mixes providers.
 
@@ -100,7 +103,7 @@ The provider decides which company receives the session's content, so selection 
 - I3: the configuration the image writes selects the chosen provider. `provider_container_provision` is fatal on failure, so a launch whose provider configuration cannot be written stops instead of starting unrouted; a container with no resolvable provider exits (codex has no default provider).
 - I4: the gateway URL appears in no tracked file and in no script output. State folders may contain it; each has its own `*` `.gitignore`.
 - I5 (best effort): stored credentials or settings in the state folder that could outrank the forwarded ones are refused where the marker is reliable and the precedence is known, otherwise warned about.
-- I6 (best effort): project files under `/workspace` that redirect the harness (`.claude/settings*.json` with `env.ANTHROPIC_*` or `apiKeyHelper`, `.pi/settings.json` with `defaultProvider`, a trusted `.codex/config.toml` with `model`) produce a warning for every provider, including the default. They are the user's files and are never refused or edited.
+- I6 (best effort): project files under `/workspace` that redirect the harness (`.claude/settings*.json` with `env.ANTHROPIC_*` or `apiKeyHelper`, `.pi/settings.json` with `defaultProvider`, a trusted `.codex/config.toml` with `model`, `/workspace/opencode.json`, `opencode.jsonc` and `.opencode/`) produce a warning for every provider, including the default. They are the user's files and are never refused or edited.
 - I7: a launch without `--provider` never switches a project away from the provider it last used.
 
 Accepted tradeoffs: an unknown variant is rejected only after the state folder has been created, so a mistyped variant leaves an empty `.<harness>project/` behind; the `/model` choice and resumable sessions persist across providers (Troubleshooting); traffic that carries no session content is out of scope and listed per harness below.
@@ -113,6 +116,8 @@ Accepted tradeoffs: an unknown variant is rejected only after the state folder h
 | pi / gateway | `PI_OFFLINE=1`: Pi's own startup network operations | Nothing outside the gateway |
 | pi / openrouter | nothing: Pi keeps network access for the model catalogue refresh | Pi's own update and package checks |
 | codex / gateway, openrouter | `check_for_update_on_startup = false` and `[feedback] enabled = false` in the requirements file, `[analytics] enabled = false` in the seeded `config.toml` | Traffic carrying no session content that those switches do not cover |
+| opencode / gateway | `OPENCODE_DISABLE_MODELS_FETCH=1` (catalogue fetch), `OPENCODE_DISABLE_AUTOUPDATE=1` and `update: disable` (update check), `share: disabled` | Web search, which goes to the third-party search provider OpenCode selects |
+| opencode / openrouter | `OPENCODE_DISABLE_AUTOUPDATE=1` and `update: disable` (update check), `share: disabled` | The `models.opencode.ai` catalogue fetch (model metadata) and web search |
 | claude / gateway, openrouter | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`: telemetry and other non-essential requests. `tests/cell-request-shape.sh` checks that the session still reaches the endpoint with the flag set | Traffic carrying no session content that the flag does not cover; under openrouter, gateway model discovery stays on (`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`) |
 
 #### Provider matrix
@@ -122,6 +127,7 @@ Accepted tradeoffs: an unknown variant is rejected only after the state folder h
 | claude | default | yes | yes |
 | pi | - | yes | default |
 | codex | - | yes (`--provider` required) | yes (`--provider` required) |
+| opencode | - | yes | default |
 
 The claude/gateway cell applies the OpenRouter guide's variables to the company gateway. That is an inference, validated by the request shape the stub gateway records and by the user's real-key session.
 
@@ -213,7 +219,7 @@ On startup, the container:
 
 Once ready, you can interact via:
 *   **Interactive Shell:** The container drops you into `bash`.
-*   **Agent CLI:** Run `claude` (or `pi` under `--harness pi`, `codex` under `--harness codex`) to start a session. Serena is already registered as an MCP tool.
+*   **Agent CLI:** Run `claude` (or `pi` under `--harness pi`, `codex` under `--harness codex`, `opencode` under `--harness opencode`) to start a session. Serena is already registered as an MCP tool.
 
 The Serena web dashboard is available at `http://localhost:24282/dashboard/`. It listens on 0.0.0.0 inside the container (`launch.sh` publishes the port) and Serena runs with the REPL agent interface, so it exposes exactly two tools, `mcp__serena__serena_repl` and `mcp__serena__initial_instructions`; every operation is a facade method inside REPL code (`s.lsp.find_symbol`, `s.edit.replace_content`, ...), and per-operation names such as `mcp__serena__find_symbol` do not exist. The claude-config agents and conventions are written for this interface.
 
@@ -255,7 +261,7 @@ serena project create --language <lang> --index
 
 ## Persistence
 
-All mutable state lives in one state folder per harness at the workspace root: `.claudeproject/` for claude, `.piproject/` for pi, `.codexproject/` for codex (`.<harness>project/` in general; gitignored). Every cache below is per folder, so the same project launched under both harnesses keeps two independent sets. `.ghidra-projects/` is shared across harnesses on purpose: it holds Ghidra analysis work product (the project's own artifacts), not harness state, so it sits outside `.<name>project/`. Configs, credentials, and caches survive container restarts as long as the same host directory is mounted.
+All mutable state lives in one state folder per harness at the workspace root: `.claudeproject/` for claude, `.piproject/` for pi, `.codexproject/` for codex, `.opencodeproject/` for opencode (`.<harness>project/` in general; gitignored). Every cache below is per folder, so the same project launched under both harnesses keeps two independent sets. `.ghidra-projects/` is shared across harnesses on purpose: it holds Ghidra analysis work product (the project's own artifacts), not harness state, so it sits outside `.<name>project/`. Configs, credentials, and caches survive container restarts as long as the same host directory is mounted.
 
 What is persisted:
 - **Claude Code config** (`~/.claude/`, claude harness; `.claudeproject/.claude`) — settings, prompts, MCP registrations. Note: `settings.json` here is per-project and not part of the pulled config repo; container-wide defaults live in the image's managed settings file instead (see Configuration below).
@@ -274,6 +280,7 @@ What is persisted:
 - **Provider marker** (`.claude-env-provider` in each state folder) — the provider the last launch provisioned; `launch.sh` reads it for the last-provider guard and `init-workspace.sh` rewrites it after provisioning
 - **Gateway URL** — a state folder may contain the gateway URL (for example the `models.json` of Pi); each state folder carries its own `*` `.gitignore`, so it never reaches the project repository
 - **Codex state** (`~/.codex/`, codex harness; `.codexproject/.codex`) — `config.toml` is seeded once (approval policy never, sandbox danger-full-access, analytics off) and is the user's afterwards; `AGENTS.md` is regenerated from the image on each launch; the provider definition (and with it the gateway URL) is not in the state folder: under design R it is written to the container's `/etc/codex/requirements.toml` on every launch
+- **OpenCode state** (`~/.config/opencode`, `~/.local/share/opencode`, `~/.local/state/opencode`, opencode harness; the three mounts under `.opencodeproject/.opencode/`) — `opencode.db` in the data directory holds sessions and saved credentials; `AGENTS.md` is regenerated from the image on each launch. The cache directory is not persisted, and the system file `/etc/opencode/opencode.json` (routing, provider policy, MCP registrations) lives in the container and is rewritten on every launch, so the gateway URL never enters the state folder
 - **Pi state** (`~/.pi/`, pi harness; `.piproject/.pi`) — sessions, settings (including the persisted `/model` choice), MCP registrations and the tool sheet `agent/APPEND_SYSTEM.md`, regenerated from the image on each launch
 
 Not persisted on purpose: the REA skill under `~/.claude/skills/reverse-engineer-anything` (`~/.pi/agent/skills/` under pi) (x86, 68k, android) is re-copied from the image on every launch so it always matches the baked REA version, and REA's own cache/state under `~/.rea` is ephemeral (every analysis session is an ephemeral Ghidra project anyway).
@@ -302,6 +309,27 @@ Not persisted on purpose: the REA skill under `~/.claude/skills/reverse-engineer
 - Behaviour of 0.179.0 the harness relies on: `codex mcp add` replaces an existing entry (`harness/codex/container.sh` runs `codex mcp remove`, which returns 0 when nothing is registered, then `codex mcp add`) and works before any login; the global instructions file is `~/.codex/AGENTS.md` (its content reaches the request body); user skills in `~/.codex/skills` are listed to the model; `npm install -g --ignore-scripts @openai/codex` yields a working `codex --version`; `codex exec` outside a git repository refuses to run without `--skip-git-repo-check`, which `tests/cell-request-shape.sh` passes.
 - Serena registers with `codex mcp add` (written into the user's `config.toml` as an `mcp_servers` table); the exposure argument has no Codex equivalent and is ignored. Bundled skills are copied to `~/.codex/skills` on every launch.
 - A project's `.codex/config.toml` that sets `model` overrides the model chosen for the provider; `container.sh` warns about it.
+
+
+## OpenCode harness notes
+
+- Start with `./launch.sh --harness opencode <variant> /path/to/your/project` (provider `openrouter`, which needs `OPENROUTER_API_KEY`) or `--provider gateway`.
+- **System file.** Routing, the provider policy, permissions and MCP registrations live in the container-local `/etc/opencode/opencode.json`, which OpenCode merges over the user and project layers with the highest precedence. It is owned by codeuser and rewritten on every launch, so it protects against accidents, not against the user (codeuser has sudo), the same stance as Codex's requirements file. The user's `~/.config/opencode` is never edited: the gateway URL stays out of the state folder and no provider state goes stale across a provider switch. Provision, provider and MCP steps all write through one merge helper, so each keeps the others' keys.
+- **Provider policy.** The provider step denies `provider.use` for every provider and allows exactly the IDs it wrote (`gateway` and `gateway-messages` under gateway, `openrouter` under openrouter). Saved accounts of other providers in `opencode.db` become unusable without the host inspecting the database. The openrouter entry pins `https://openrouter.ai/api/v1` and `{env:OPENROUTER_API_KEY}`; the system file holds only `{env:NAME}` substitutions, never a key value.
+- **Gateway routes.** `gateway` uses the OpenAI-compatible package on `GATEWAY_BASE_URL` + `/v1` for `GATEWAY_MODELS`; `gateway-messages` uses the Anthropic-compatible package for `GATEWAY_MESSAGES_MODELS`. An OpenCode provider has one package, so each route is its own provider, and the model selector prefix picks the route. An ID in both lists is an error, as for pi. Gateway models carry no context or output limits.
+- **Model.** The model in the system file is the startup default; a resumed session's model wins. An explicit `GATEWAY_OPENCODE_MODEL` or `OPENROUTER_OPENCODE_MODEL` whose prefix is not an allowed provider ID stops the launch, naming the variable.
+- **Shared server.** `opencode service set disabled true` runs on every launch and a failure stops it: a shared per-user server would not inherit the shell's environment, so the forwarded key would be invisible.
+- **Project configuration.** A project's `opencode.json`, `opencode.jsonc` and `.opencode/` are read, and `container.sh` warns when one exists. The policy and the provider-level `settings.baseURL` and `package` keep routing intact (verified against v2.6.7). On an allowed provider a project file can still set provider-level and model-level `headers`, and a model-level `settings.baseURL` or `package`, which redirects that model's requests, key included. This is an accepted limit.
+- **Permissions and search.** Every tool runs without asking, including reads of `.env` files, and web search is allowed. Unlike claude, where WebFetch is denied, search contacts a third-party provider; the container is the boundary.
+- **Serena.** Serena starts with `harness/pi/serena-context.yml` and is registered with Code Mode off, so its tools are on the native tool list; the first message may go out before Serena's tools are listed.
+- **Terminal.** `TERM=xterm` gives an approximate theme.
+- **Verified behaviour (v2.6.7, linux release tarball, checked against `tests/stub-gateway.py`).**
+  - `opencode --version` prints `opencode v2.6.7` offline and creates `~/.cache/opencode` plus files under the three mounted leaf directories; the Dockerfile removes the cache directory and empties only those leaves.
+  - `opencode service set disabled true` writes `~/.config/opencode/service.json`; the TUI then starts a private child server that exits with it, and `{env:...}` keys reach that server.
+  - `policies` is an array of `{action, resource, effect}` rules, the last match wins; `permissions` and `policies` in the system file append after the defaults, which overrides the default `ask` rules for `.env` reads. The built-in browser tool stays denied.
+  - The `gateway-messages` provider authenticates with an `authorization` header only, at `<base>/v1/messages`.
+  - A fresh state folder shows no trust, theme or onboarding prompt. Without a `model` key the TUI preselects a free catalogue model, so the system file always sets one.
+  - `opencode mcp list` does not show servers defined only in the system file; use `opencode debug config` to inspect them.
 
 ## Troubleshooting
 
@@ -634,6 +662,7 @@ A harness is the agent CLI in the container. Image names derive from the directo
 
 - `Dockerfile`: `FROM agent-env-common`, installs the CLI, stages `container.sh` as `/usr/local/share/claude-env/harness.sh`, sets `ENV HARNESS=<name> HARNESS_CMD=<binary>`, copies `providers/` into the image, sets `LABEL claude-env.provider-api=1` and, for a harness with a default provider, `ENV CLAUDE_ENV_DEFAULT_PROVIDER=<name>`, which must equal what that harness's `harness_host_default_provider` prints.
 - Codex has `Dockerfile`, `container.sh`, `host.sh` and `providers/gateway.sh`; it needs no wrapper.
+- OpenCode has `Dockerfile`, `container.sh`, `host.sh` and `providers/{gateway,openrouter}.sh`; it owns no other file and stages `harness/pi/serena-context.yml` as its Serena context.
 - `container.sh`: container hooks, sourced by `init-workspace.sh` and `mcp-reregister`. Functions only, nothing runs at source time.
   - `harness_provision`: config setup and tool-sheet delivery; runs in the main shell and may `exit 1`.
   - `harness_mcp_register <name> <direct|deferred> [K=V ...] -- <cmd...>`: registers one MCP server.
@@ -673,7 +702,7 @@ Variant Dockerfiles, tool sheets and notes need no change: they build FROM `${HA
 1. **Build time** (`Dockerfile.base`, `harness/<name>/Dockerfile`, `Dockerfile.<variant>`): `agent-env-common` installs shared infrastructure and no harness; the harness image adds the agent CLI, its hook file and `ENV HARNESS` / `HARNESS_CMD`; the variant image adds domain toolchain and copies variant-specific Serena config. `VARIANT` env var is baked in. The last `RUN` concatenates `resources/tools/base.md` with the variant's tool sheet into `/usr/local/share/claude-env/claude-env.md` and runs `check-tools.sh` against it, failing the build on a mismatch.
    - **image-dev / java-docker exception**: `start-dockerd.sh` replaces `init-workspace.sh` as the ENTRYPOINT, shared by both variants. It starts `dockerd-rootless.sh` as codeuser with its output redirected to `/run/user/<uid>/dockerd.log`, polls until the daemon is ready, then execs `init-workspace.sh` to complete the standard init flow.
 2. **Runtime entry** (`resources/scripts/init-workspace.sh`): The ENTRYPOINT script sources `harness.sh` and `variant.sh`, derives `PERSIST_DIR` from `HARNESS`, runs `harness_provision` (claude: clones/updates claude-config and copies the staged tool sheet to `~/.claude/claude-env.md`; pi: copies it to `~/.pi/agent/APPEND_SYSTEM.md`; either aborts the launch if the image has no sheet), copies Serena config templates, auto-detects project language, indexes via Serena, and registers the MCP server.
-3. **Interactive session**: Drops into bash; user runs `claude` (or `pi`, `codex`) to start AI-assisted coding.
+3. **Interactive session**: Drops into bash; user runs `claude` (or `pi`, `codex`, `opencode`) to start AI-assisted coding.
 
 **java-docker startup and Testcontainers path** — the DinD exception above, extended with the Quarkus/Testcontainers path a `mvn test` takes once the container is running:
 
