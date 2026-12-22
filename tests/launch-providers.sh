@@ -175,6 +175,16 @@ new_project() {
     mkdir -p "$P"
 }
 
+# The launcher and build.sh see Linux unless a cell sets FAKE_UNAME, so the
+# suite gives the same result on a macOS host (where the real uname would make
+# launch.sh refuse variant c).
+# drop_env_line <name>: removes the fixture .env lines naming <name> (grep and
+# mv: sed's in-place flag differs between GNU and BSD).
+drop_env_line() {
+    grep -v -- "$1" "$TMP/repo/.env" > "$TMP/repo/.env.new" || true
+    mv "$TMP/repo/.env.new" "$TMP/repo/.env"
+}
+
 # launch <args...>: runs the copied launch.sh; sets RC, stdout in $TMP/out,
 # stderr in $TMP/err, the run vector in RUN_FILE and -e values in ENV_FILE.
 # CLAUDE_ENV_PORT_24282 is pinned for every launch; a cell that needs the probe
@@ -192,7 +202,7 @@ launch() {
     esac
     rm -f "$RUN_FILE" "$ENV_FILE"
     (cd "$TMP/repo" && env ${LAUNCH_ENV[@]+"${LAUNCH_ENV[@]}"} ${pin[@]+"${pin[@]}"} PATH="$TMP/bin:$PATH" \
-        FAKE_RUN_FILE="$RUN_FILE" FAKE_ENV_FILE="$ENV_FILE" bash ./launch.sh "$@") \
+        FAKE_UNAME="${FAKE_UNAME:-Linux}" FAKE_RUN_FILE="$RUN_FILE" FAKE_ENV_FILE="$ENV_FILE" bash ./launch.sh "$@") \
         > "$TMP/out" 2> "$TMP/err"
     RC=$?
 }
@@ -201,7 +211,7 @@ launch() {
 # leaves the docker build and docker compose build vectors in BUILD_FILE.
 build() {
     rm -f "$BUILD_FILE"
-    (cd "$TMP/repo" && env PATH="$TMP/bin:$PATH" FAKE_BUILD_FILE="$BUILD_FILE" bash ./build.sh "$@") \
+    (cd "$TMP/repo" && env PATH="$TMP/bin:$PATH" FAKE_UNAME="${FAKE_UNAME:-Linux}" FAKE_BUILD_FILE="$BUILD_FILE" bash ./build.sh "$@") \
         > "$TMP/out" 2> "$TMP/err"
     RC=$?
 }
@@ -211,7 +221,7 @@ vec_tokens() { tr '\0' '\n' < "$RUN_FILE"; }
 vec_has() { vec_tokens | grep -qxF -- "$1"; }
 e_names() { vec_tokens | awk 'prev == "-e" { print } { prev = $0 }'; }
 e_has() { e_names | grep -qxF -- "$1"; }
-e_has_name() { e_names | grep -q -- "^$1\(=\|$\)"; }
+e_has_name() { e_names | grep -Eq -- "^$1(=|$)"; }
 vec_has_secret() {
     local s
     for s in "${SECRETS[@]}"; do
@@ -259,6 +269,7 @@ time.sleep(120)' "$1" 2>/dev/null &
 release_port() {
     if [ -n "$HOLD_PID" ]; then
         kill "$HOLD_PID" 2>/dev/null
+        wait "$HOLD_PID" 2>/dev/null
         HOLD_PID=""
     fi
 }
@@ -301,7 +312,7 @@ cell_pi_openrouter() {
     check "pi/openrouter: image" test "$(image_arg)" = pi-env-c:latest
 
     write_env
-    sed -i '/OPENROUTER_API_KEY/d' "$TMP/repo/.env"
+    drop_env_line OPENROUTER_API_KEY
     LAUNCH_ENV=(-u OPENROUTER_API_KEY)
     new_project
     launch --harness pi c "$P"
@@ -593,7 +604,7 @@ cell_codex_openrouter() {
 
     write_env
     new_project
-    sed -i '/OPENROUTER_API_KEY/d' "$TMP/repo/.env"
+    drop_env_line OPENROUTER_API_KEY
     LAUNCH_ENV=(-u OPENROUTER_API_KEY)
     launch --harness codex --provider openrouter c "$P"
     LAUNCH_ENV=()
@@ -630,7 +641,7 @@ cell_opencode_openrouter() {
 
     write_env
     new_project
-    sed -i '/OPENROUTER_API_KEY/d' "$TMP/repo/.env"
+    drop_env_line OPENROUTER_API_KEY
     LAUNCH_ENV=(-u OPENROUTER_API_KEY)
     launch --harness opencode c "$P"
     LAUNCH_ENV=()
@@ -710,7 +721,7 @@ cell_host_identity() {
     assert_launched "host identity"
     check "host identity: UID" e_has "CLAUDE_ENV_HOST_UID=$(id -u)"
     check "host identity: GID" e_has "CLAUDE_ENV_HOST_GID=$(id -g)"
-    check "host identity: OS" e_has "CLAUDE_ENV_HOST_OS=$(uname -s)"
+    check "host identity: OS" e_has CLAUDE_ENV_HOST_OS=Linux
     check "host identity: rootful daemon" e_has CLAUDE_ENV_DAEMON_ROOTLESS=false
     write_env
 
