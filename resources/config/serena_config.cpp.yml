@@ -19,8 +19,10 @@
 # tools to its sub-agents.
 agent_interface: REPL
 
-# launch.sh publishes port 24282; the 127.0.0.1 default is unreachable from
-# the host.
+# launch.sh publishes the dashboard on host loopback at the first free port
+# from 24282 (printed at launch); the 127.0.0.1 default inside the container
+# is unreachable through that publish, so 0.0.0.0 stays required. The host
+# port is a launch-time choice and appears in no file.
 web_dashboard_listen_address: 0.0.0.0
 
 # No browser exists in the container.

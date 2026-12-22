@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # End-to-end request-shape test for one harness/provider cell. Needs a built
 # image (./build.sh --harness <h> latest c) and a Docker daemon. Runs a temp copy
 # of launch.sh with a fixture .env pointing GATEWAY_BASE_URL at a stub gateway
@@ -11,12 +11,6 @@
 # Usage: tests/cell-request-shape.sh [--project <dir>] [--cmd <bash>]
 #        [--drop-arg <K=V>] [--model <id>] [--second-stub] <harness> <provider>
 #   --project   existing project directory (default: an empty temp directory)
-#
-# Rootless Docker maps the container's codeuser to a subordinate uid that owns
-# nothing on the host, so the state folder launch.sh creates would be read-only
-# to it. When the daemon is rootless the script runs launch.sh under umask 000
-# and makes the default temp project world-writable; a --project directory is
-# the caller's and must already be writable by others (chmod 777).
 #   --cmd       bash command run instead of the cell's harness invocation
 #   --drop-arg  a `docker run` -e pair to remove (e.g. ANTHROPIC_API_KEY=)
 #   --model     model ID the cell's harness invocation selects (cells that use it)
@@ -144,36 +138,18 @@ else
 fi
 
 TMP=$(mktemp -d)
-ROOTLESS=false
-TEMP_PROJECT=false
-# Files the container created in the temp project belong to a subordinate uid
-# under rootless Docker; container root is the host user there and can remove them.
-cleanup() {
-    if [ "$ROOTLESS" = true ] && [ "$TEMP_PROJECT" = true ]; then
-        "$REAL_DOCKER" run --rm --user 0 --entrypoint rm -v "$TMP:/t" "$HARNESS-env-c:latest" -rf /t/project > /dev/null 2>&1 || true
-    fi
-    rm -rf "$TMP"
-}
-trap cleanup EXIT
+# claude-env-entrypoint maps the container user onto the host user (root mode on
+# a rootless daemon, a remap or the unchanged branch elsewhere), so what the
+# container writes into the project belongs to the host user.
+trap 'rm -rf "$TMP"' EXIT
 REAL_DOCKER=$(command -v docker)
 if [ -z "$REAL_DOCKER" ]; then
     echo "Error: docker not found" >&2
     exit 2
 fi
-if "$REAL_DOCKER" info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; then
-    ROOTLESS=true
-fi
 if [ -z "$PROJECT" ]; then
     PROJECT="$TMP/project"
-    TEMP_PROJECT=true
     mkdir -p "$PROJECT"
-    if [ "$ROOTLESS" = true ]; then
-        chmod 777 "$PROJECT"
-    fi
-fi
-LAUNCH_UMASK=$(umask)
-if [ "$ROOTLESS" = true ]; then
-    LAUNCH_UMASK=000
 fi
 
 # Provider variables of the real shell must not leak into the cell.
@@ -183,6 +159,8 @@ done
 
 mkdir -p "$TMP/repo" "$TMP/bin"
 cp "$REPO/launch.sh" "$TMP/repo/launch.sh"
+cp "$REPO/darwin-variants.sh" "$TMP/repo/darwin-variants.sh"
+# launch.sh sources darwin-variants.sh, so the scratch copy needs it beside it.
 cp -r "$REPO/harness" "$TMP/repo/harness"
 cat > "$TMP/repo/.env" <<ENVEOF
 GATEWAY_API_KEY=fixture-gateway-key
@@ -247,8 +225,13 @@ while [ "$i" -lt $((n - 1)) ]; do
     t="${vec[$i]}"
     case "$t" in
         -it) out+=(-i) ;;
+        # The dashboard publish is 127.0.0.1:<free host port>:24282; the stub
+        # run needs no published port, and the host port may differ per host.
         -p)
-            if [ "${vec[$((i + 1))]}" = 24282:24282 ]; then i=$((i + 1)); else out+=("$t"); fi
+            case "${vec[$((i + 1))]}" in
+                *:24282) i=$((i + 1)) ;;
+                *) out+=("$t") ;;
+            esac
             ;;
         -e)
             if [ -n "${DROP_ARG:-}" ] && [ "${vec[$((i + 1))]}" = "$DROP_ARG" ]; then i=$((i + 1)); else out+=("$t"); fi
@@ -261,7 +244,7 @@ exec "$REAL_DOCKER" "${out[@]}" -v "$STUB_PY:/stub.py:ro" "${vec[$((n - 1))]}" b
 FAKE
 chmod +x "$TMP/bin/docker"
 
-OUT=$(cd "$TMP/repo" && umask "$LAUNCH_UMASK" && REAL_DOCKER="$REAL_DOCKER" DROP_ARG="$DROP_ARG" CELL_SCRIPT="$CELL_SCRIPT" \
+OUT=$(cd "$TMP/repo" && REAL_DOCKER="$REAL_DOCKER" DROP_ARG="$DROP_ARG" CELL_SCRIPT="$CELL_SCRIPT" \
     STUB_PY="$HERE/stub-gateway.py" PATH="$TMP/bin:$PATH" \
     bash ./launch.sh --harness "$HARNESS" --provider "$PROVIDER" c "$PROJECT" 2>&1)
 printf '%s\n' "$OUT" | grep '^STUB' || true

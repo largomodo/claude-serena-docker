@@ -17,16 +17,20 @@ RUN curl -fsSL https://get.docker.com | sh && \
     apt-get install -y --no-install-recommends docker-compose-plugin && \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
+# Non-recursive chown: ~/.local/share/claude is root-owned and must stay so, or
+# a UID remap would copy the claude binary.
 RUN echo "codeuser:100000:65536" >> /etc/subuid && \
     echo "codeuser:100000:65536" >> /etc/subgid && \
     mkdir -p /home/codeuser/.local/share/docker && \
-    chown -R codeuser:codeuser /home/codeuser/.local
+    chown codeuser:codeuser /home/codeuser/.local /home/codeuser/.local/share /home/codeuser/.local/share/docker
 
 COPY resources/config/serena_config.auto.yml /usr/local/share/claude-env/serena_config.yml
-RUN chown codeuser:codeuser /usr/local/share/claude-env/serena_config.yml
 
 # Tool sheet: concatenated with base.md and verified by check-tools.sh.
-COPY --chown=codeuser:codeuser resources/tools/image-dev.md /usr/local/share/claude-env/tools/image-dev.md
+# Plain COPY, no --chown: the staged sheets stay root-owned, so a
+# UID remap at launch does not copy them. The directory itself stays
+# codeuser-owned for the last RUN, which writes claude-env.md into it.
+COPY resources/tools/image-dev.md /usr/local/share/claude-env/tools/image-dev.md
 
 # start-dockerd.sh is generic (no image-dev-specific paths) and is shared
 # with the java-docker variant.
@@ -36,8 +40,11 @@ RUN chmod +x /home/codeuser/start-dockerd.sh
 USER codeuser
 
 ENV VARIANT=image-dev
-ENV DOCKER_HOST=unix:///run/user/1000/docker.sock
-ENV XDG_RUNTIME_DIR=/run/user/1000
+# /run/claude-env is UID-independent: start-dockerd.sh runs after
+# claude-env-entrypoint's remap and creates the directory for the running user,
+# so docker exec and the HEALTHCHECK find the socket whatever the UID.
+ENV DOCKER_HOST=unix:///run/claude-env/docker.sock
+ENV XDG_RUNTIME_DIR=/run/claude-env
 
 # DOCKER_HOST and XDG_RUNTIME_DIR above must precede this RUN so the check
 # sees them. Must stay the last RUN, after USER codeuser and after every
@@ -46,7 +53,7 @@ ENV XDG_RUNTIME_DIR=/run/user/1000
 RUN cat /usr/local/share/claude-env/tools/base.md /usr/local/share/claude-env/tools/image-dev.md > /usr/local/share/claude-env/claude-env.md && \
     check-tools.sh /usr/local/share/claude-env/claude-env.md
 
-ENTRYPOINT ["/home/codeuser/start-dockerd.sh"]
+ENTRYPOINT ["claude-env-entrypoint", "/home/codeuser/start-dockerd.sh"]
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
     CMD docker info >/dev/null 2>&1 && $HARNESS_CMD --version && python --version || exit 1

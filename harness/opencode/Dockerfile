@@ -32,21 +32,26 @@ RUN set -eu; \
 
 # /etc/opencode holds the image-owned system configuration init-workspace.sh
 # rewrites on every launch. The three mount targets are created here, and
-# ~/.config and ~/.local are chowned with them so Docker does not create
-# root-owned mount-target parents (pattern of Dockerfile.java-docker).
+# their parents are chowned non-recursively so Docker does not create
+# root-owned mount-target parents (pattern of Dockerfile.java-docker). A
+# recursive chown would re-own the root-owned trees under ~/.local (the claude
+# binary tree in other harnesses' images) and undo the cheap UID remap.
 RUN mkdir -p /etc/opencode /home/codeuser/.config/opencode /home/codeuser/.local/share/opencode /home/codeuser/.local/state/opencode && \
-    chown codeuser:codeuser /etc/opencode && \
-    chown -R codeuser:codeuser /home/codeuser/.config /home/codeuser/.local
+    chown codeuser:codeuser /etc/opencode /home/codeuser/.config /home/codeuser/.config/opencode \
+        /home/codeuser/.local /home/codeuser/.local/share /home/codeuser/.local/share/opencode \
+        /home/codeuser/.local/state /home/codeuser/.local/state/opencode
 
+# Plain COPY, no --chown: the staged hook file and providers stay root-owned,
+# so a UID remap at launch does not copy them.
 # harness.sh is the hook file init-workspace.sh and mcp-reregister source; the
 # Serena context file is what harness_serena_context points at. It is the
 # harness-neutral file shared with the pi harness.
-COPY --chown=codeuser:codeuser harness/opencode/container.sh /usr/local/share/claude-env/harness.sh
-COPY --chown=codeuser:codeuser harness/pi/serena-context.yml /usr/local/share/claude-env/harness-serena-context.yml
+COPY harness/opencode/container.sh /usr/local/share/claude-env/harness.sh
+COPY harness/pi/serena-context.yml /usr/local/share/claude-env/harness-serena-context.yml
 
 # One file per model provider; init-workspace.sh sources the one named by
 # CLAUDE_ENV_PROVIDER.
-COPY --chown=codeuser:codeuser harness/opencode/providers/ /usr/local/share/claude-env/providers/
+COPY harness/opencode/providers/ /usr/local/share/claude-env/providers/
 
 # Contract version between launch.sh and the provider files in this image;
 # launch.sh refuses an image whose value differs from its PROVIDER_API.

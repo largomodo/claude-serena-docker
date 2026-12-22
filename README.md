@@ -6,7 +6,7 @@ This project orchestrates an ephemeral runtime that provisions tool configuratio
 
 ## Prerequisites
 
-*   **Docker** (tested with Docker Engine 24+; Docker Desktop also works)
+*   **Docker** (tested with Docker Engine 24+; Docker Desktop also works). On macOS (Apple Silicon): Colima or Docker Desktop plus a docker CLI that has the `compose` and `buildx` plugins, a VM with at least 4 CPUs and 8 GB (`colima start --cpu 4 --memory 8`), and projects under `$HOME` (or an added Colima mount whose `mounts:` list also names `$HOME`); see [Multi-user Linux and macOS](#multi-user-linux-and-macos)
 *   **Internet access** at container startup — the init script clones configuration from GitHub (`largomodo/claude-config`) on first launch and pulls updates on subsequent launches
 *   **Model provider credentials** — one credential for the provider you launch with (`anthropic` for Claude Code, `openrouter` for Pi and OpenCode, by default); see [Authentication](#authentication) below
 
@@ -132,7 +132,7 @@ Accepted tradeoffs: an unknown variant is rejected only after the state folder h
 The claude/gateway cell applies the OpenRouter guide's variables to the company gateway. That is an inference, validated by the request shape the stub gateway records and by the user's real-key session.
 
 ### 2. Build
-Build the image using the host's UID/GID context:
+Build the image using the host's UID/GID context: `build.sh` bakes the builder's UID and GID into `codeuser` (a UID or GID of 0 becomes 1000), so the builder needs no remap at launch; other users of the same image are remapped at start (see [Multi-user Linux and macOS](#multi-user-linux-and-macos)). `build.sh` needs the docker `compose` and `buildx` plugins and refuses to start without them. A single positional is the tag, not a variant: `./build.sh java` builds every variant with tag `java`; use `./build.sh latest java` for the java variant. On macOS only the variants of `darwin-variants.sh` build (`java`, `java-angular`); `build.sh` refuses any other before the first docker call, and without a variant it builds exactly those.
 ```bash
 # Build the common image, the harness base image, then all 15 variants
 ./build.sh [--harness <name>] [tag]
@@ -221,15 +221,17 @@ Once ready, you can interact via:
 *   **Interactive Shell:** The container drops you into `bash`.
 *   **Agent CLI:** Run `claude` (or `pi` under `--harness pi`, `codex` under `--harness codex`, `opencode` under `--harness opencode`) to start a session. Serena is already registered as an MCP tool.
 
-The Serena web dashboard is available at `http://localhost:24282/dashboard/`. It listens on 0.0.0.0 inside the container (`launch.sh` publishes the port) and Serena runs with the REPL agent interface, so it exposes exactly two tools, `mcp__serena__serena_repl` and `mcp__serena__initial_instructions`; every operation is a facade method inside REPL code (`s.lsp.find_symbol`, `s.edit.replace_content`, ...), and per-operation names such as `mcp__serena__find_symbol` do not exist. The claude-config agents and conventions are written for this interface.
+The Serena web dashboard is available at the host loopback port printed at launch (`http://localhost:24282/dashboard/` when 24282 is free). It listens on 0.0.0.0 inside the container (`launch.sh` publishes it on host loopback at the first free port from 24282, printed at launch together with the URL; `CLAUDE_ENV_PORT_24282` pins it) and Serena runs with the REPL agent interface, so it exposes exactly two tools, `mcp__serena__serena_repl` and `mcp__serena__initial_instructions`; every operation is a facade method inside REPL code (`s.lsp.find_symbol`, `s.edit.replace_content`, ...), and per-operation names such as `mcp__serena__find_symbol` do not exist. The claude-config agents and conventions are written for this interface.
 
 > **Important:** Inside a claude-harness container, `claude` is aliased to `claude --dangerously-skip-permissions`, which skips all tool permission prompts. This is intentional for unattended agent workflows but means Claude Code will execute file edits, shell commands, and other tools without asking for confirmation.
 
 > **Important:** Always stop the container with `docker stop`, not `docker kill`. On first launch, session credentials are saved via an EXIT trap that only fires on graceful shutdown. Using `docker kill` (SIGKILL) bypasses the trap and your credentials won't be persisted.
 
-> **Note:** One container per project at a time. Concurrent bind mounts to the same `.<harness>project/` directory can corrupt state, and every container publishes the Serena dashboard on host port 24282, so a second launch fails on the port. Different harnesses use different state folders (`.claudeproject`, `.piproject`) but still share the port and `.ghidra-projects` (work product, not harness state).
+> **Note:** One container per project at a time. Concurrent bind mounts to the same `.<harness>project/` directory can corrupt state, and every container publishes the Serena dashboard on host loopback, taking the next free port when 24282 is busy, so a second launch gets a different port (the launch summary prints it). Different harnesses use different state folders (`.claudeproject`, `.piproject`) but still share `.ghidra-projects` (work product, not harness state).
 
-> **Note:** The java-docker variant publishes fixed host ports `8080` and `5005` (Quarkus dev mode and the Java debugger). Running two java-docker instances at once on the same host causes a port collision on launch; only one instance can bind these ports at a time.
+> **Note:** Published ports bind `127.0.0.1` and take the first free host port from the nominal one upward (probed on the IPv4 and IPv6 loopback). `CLAUDE_ENV_PORT_<container-port>` (24282, 8080, 4200, 5005; shell or `.env`, the shell wins) pins a host port; an invalid pin refuses the launch. `CLAUDE_ENV_PUBLISH_ADDRESS` (an IP literal) replaces `127.0.0.1` for the app ports 8080 and 4200 only, with a warning when it is not loopback; the dashboard and JDWP 5005 stay on loopback, and `0.0.0.0` is the only LAN value that works on Colima. android's 8080 is fixed on `127.0.0.1` (adb reverse pairs it): it is never shifted and a busy host 8080 stops the launch. Inside the container `CLAUDE_ENV_HOST_PORTS` lists the mappings (`24282=24283 8080=8081`); it is launch-time only. Two launches that probe the same port at the same moment can collide: docker run then exits 125 and the launcher prints a relaunch hint.
+
+> **Note:** The java-docker variant publishes host ports `8080` and `5005` (Quarkus dev mode and the Java debugger) on host loopback. A busy port is replaced by a free one, so two java-docker instances at once do not collide; the launch summary and `CLAUDE_ENV_HOST_PORTS` list the mappings, and `CLAUDE_ENV_PORT_<n>` pins a host port.
 
 > **Note:** The java-angular variant has several fullstack-specific caveats:
 > - `ng serve` must bind all interfaces to be reachable through the published port — use `ng serve --host 0.0.0.0`, or set `host` in `angular.json`. The dev server isn't hardened; this is fine for a local container.
@@ -237,7 +239,7 @@ The Serena web dashboard is available at `http://localhost:24282/dashboard/`. It
 > - Unit tests are headless by construction (Vitest + jsdom). If a scaffold produces Karma, migrate to the Vitest builder rather than installing a browser.
 > - Real-browser e2e is a per-project Chrome apt-repo escape hatch, not baked into the image.
 > - Serena creates the project with `languages: [java, angular]`, and the Angular LS silently degrades until `npm ci` has run — the init script only warns, it never runs `npm ci` itself.
-> - Fixed host ports `4200`/`8080`/`5005` collide across concurrent instances (same tradeoff as java-docker).
+> - Host ports `4200`/`8080`/`5005` are published on host loopback and the host port may differ from the container's when it is busy; see the launch summary and `CLAUDE_ENV_HOST_PORTS`. On Colima use polling for `ng serve` (`--poll`); virtiofs does not deliver file events.
 > - The global Angular CLI major and a full Node version are pinned in the java-angular service args in `docker-compose.yml`; this variant's Node (at `/opt/node`) shadows the base image's apt Node via PATH (x86, 68k and android carry their own `/opt/node` for REA, pinned separately by `REA_NODE_VERSION`; the remaining variants keep apt Node). Check https://angular.dev/reference/versions before bumping either pin, and keep `NODE_VERSION` inside the pinned Angular major's supported range.
 > - Run `which node` / `which ng` inside the container to confirm resolution against `/opt/node` — `/usr/bin/node` (apt Node) remains installed but unreferenced.
 > - `/opt/node` is root-owned. For a runtime global npm install, use the absolute path `sudo /opt/node/bin/npm install -g <pkg>` — a bare `sudo npm install -g` silently resolves the apt npm at `/usr/bin/npm` instead, because the codeuser sudoers entry has no `secure_path` override and sudo falls back to Ubuntu's default, which excludes `/opt/node/bin`.
@@ -373,7 +375,7 @@ Claude Code's onboarding and the `.claude.json` first-launch handoff are expecte
 LSP servers have a cold-start issue where their initial startup exceeds Serena's 10-second LSP timeout. The init script retries with 5-second delays between attempts. The number of retries is 3 for the Java-bearing variants (java, java-docker, java-angular) and 2 for every other variant that creates a Serena project. The Java and C/C++ language servers are baked into the image, so no download happens on first index; the Angular LS and other SolidLSP-managed servers still download once into `~/.serena`.
 
 **image-dev / java-docker: Docker daemon fails to start (rootless DinD)**
-Rootless DinD requires kernel user namespace support (`sysctl kernel.unprivileged_userns_clone`). If `start-dockerd.sh` times out waiting for the daemon, check kernel support. The daemon's output is not shown on the terminal: it goes to `/run/user/<uid>/dockerd.log` inside the container, and the script prints the last lines of that file when startup fails. Fallback: replace `SECURITY_ARGS` in `launch.sh` with `--privileged` for privileged-mode DinD (no Dockerfile changes needed).
+Rootless DinD requires kernel user namespace support (`sysctl kernel.unprivileged_userns_clone`). If `start-dockerd.sh` times out waiting for the daemon, check kernel support. The daemon's output is not shown on the terminal: it goes to `/run/claude-env/dockerd.log` inside the container, and the script prints the last lines of that file when startup fails. Fallback: replace `SECURITY_ARGS` in `launch.sh` with `--privileged` for privileged-mode DinD (no Dockerfile changes needed).
 
 **image-dev / java-docker: fuse-overlayfs fails (slow builds or device error)**
 Requires `/dev/fuse` accessible via the `--device /dev/fuse` flag. If builds are unexpectedly slow or fail with storage driver errors, the daemon may have fallen back to `vfs`. Pass `--storage-driver vfs` explicitly in `start-dockerd.sh` to force vfs mode.
@@ -389,7 +391,7 @@ Mirrored in resources/tools/java-docker-notes.md (edit both)
 If the inner daemon ever falls back between `fuse-overlayfs` and `vfs` (see the fuse-overlayfs entry above), the persisted `.<harness>project/docker` data-root is not portable between storage drivers. Wipe it with `sudo rm -rf .<harness>project/docker` before relaunching under a different driver, then let the daemon repopulate it.
 
 **java-docker: cannot reach `mvn quarkus:dev` from the host**
-Quarkus dev mode binds `localhost` inside the container by default, so the host-published port 8080 will not reach it even though `launch.sh` publishes it. Pass the host bind flag explicitly:
+Quarkus dev mode binds `localhost` inside the container by default, so the host-published port 8080 (on host loopback; the host port may differ: see the launch summary and `CLAUDE_ENV_HOST_PORTS`) will not reach it even though `launch.sh` publishes it. Pass the host bind flag explicitly:
 ```bash
 mvn quarkus:dev -Dquarkus.http.host=0.0.0.0
 ```
@@ -548,15 +550,15 @@ The bundled Gowin Programmer (`/opt/gowin-eda/Programmer/bin`) is available but 
 The Education edition (default) needs no license. If you override to the Standard edition with `--build-arg GOWIN_EDA_URL=...`, Gowin EDA will prompt for a license server at startup. Use Sipeed's free online server: `gowinlic.sipeed.com:10559`.
 
 **gowin: CDN download fails at build time**
-If `curl` fails with a non-200 error or the file-size guard triggers, the Gowin EDA CDN URL may have changed. Update `GOWIN_EDA_URL` in `Dockerfile.gowin` or override via `--build-arg GOWIN_EDA_URL=<new-url>`. The current default is the Education edition V1.9.11.03.
+If `curl` fails with a non-200 error or the file-size guard triggers, the Gowin EDA CDN URL may have changed. Update `GOWIN_EDA_URL` in `Dockerfile.gowin` or override via `--build-arg GOWIN_EDA_URL=<new-url>`. The current default is the Education edition V1.9.11.03 on `eda.gowinsemi.cn`; the former host `cdn.gowinsemi.com.cn` answers 404 for every file.
 
-**gowin: Referer header required for CDN downloads**
-The Gowin CDN at `cdn.gowinsemi.com.cn` requires the `Referer: https://www.gowinsemi.com/` header. A bare `curl` without `--referer` returns error HTML with HTTP 200 — no download error, silent extraction failure with no diagnostic trail. The Dockerfile includes this header; if you replicate the download outside Docker, include `--referer https://www.gowinsemi.com/`.
+**gowin: Referer header on Gowin downloads**
+The former Gowin CDN at `cdn.gowinsemi.com.cn` required the `Referer: https://www.gowinsemi.com/` header, and the Dockerfile still sends it to `eda.gowinsemi.cn`. Without it the former CDN returned error HTML with HTTP 200 — no download error, silent extraction failure with no diagnostic trail. The Dockerfile includes this header; if you replicate the download outside Docker, include `--referer https://www.gowinsemi.com/`.
 
 **gowin: Education vs Standard edition device support**
 The Education edition (default) supports Tang Nano 1K/4K/9K/20K and Primer 20K/25K without a license server.
 The Standard edition supports additional devices and IP cores but requires Sipeed's license server at `gowinlic.sipeed.com:10559`.
-Override: `--build-arg GOWIN_EDA_URL=https://cdn.gowinsemi.com.cn/Gowin_V1.9.11.03_Standard_Linux.tar.gz`
+Override: `--build-arg GOWIN_EDA_URL=https://eda.gowinsemi.cn/Gowin_V1.9.12.04_linux.tar.gz`
 
 **gowin: Programmer bundled in EDA tarball**
 The Gowin Programmer binary is bundled inside the EDA tarball and accessible at `/opt/gowin-eda/Programmer/bin`. For Linux flashing, `openFPGALoader` is recommended. The bundled Programmer is available for edge cases requiring proprietary programming features.
@@ -613,12 +615,34 @@ socat dials the host server per connection, so the relay starts cleanly even whe
 Mirrored in resources/tools/android-notes.md (edit both)
 
 **android: frida-server and mitmproxy**
-Push `/opt/frida-server/frida-server-17.23.2-android-{arm64,x86_64}` to `/data/local/tmp` on a rooted device or emulator, `chmod 755`, run as root; frida-server, pip frida and REA's npm frida are all 17.23.2. For traffic capture run `adb reverse tcp:8080 tcp:8080` and `mitmdump -p 8080 -w flows.mitm` with the device proxy at `127.0.0.1:8080`; launch.sh publishes 8080 on host `127.0.0.1` only, so a Wi-Fi proxy pointing at the host's LAN IP does not work. The fixed host port 8080 collides with a concurrently running java-docker, java-angular or second android container; only one of them can bind it at a time. Apps targeting API 24+ ignore user CA certificates unless the device is rooted or the app is patched.
+Push `/opt/frida-server/frida-server-17.23.2-android-{arm64,x86_64}` to `/data/local/tmp` on a rooted device or emulator, `chmod 755`, run as root; frida-server, pip frida and REA's npm frida are all 17.23.2. For traffic capture run `adb reverse tcp:8080 tcp:8080` and `mitmdump -p 8080 -w flows.mitm` with the device proxy at `127.0.0.1:8080`; launch.sh publishes 8080 on host `127.0.0.1` only, so a Wi-Fi proxy pointing at the host's LAN IP does not work. Host port 8080 is never moved (adb reverse pairs it), so a busy host 8080 refuses the launch, for example while a java-docker, java-angular or second android container holds it. Apps targeting API 24+ ignore user CA certificates unless the device is rooted or the app is patched.
 Mirrored in resources/tools/android-notes.md (edit both)
+
+**Multi-user and macOS launch errors**
+- `the project is not shared into the Colima VM` or `the project path is not shared`: the VM mounts an empty directory for that path. Colima: put the project under `$HOME`, or add its path to `mounts:` in `colima.yaml` together with `$HOME`. Docker Desktop: add it under Settings > Resources > File sharing.
+- `the state folder ... belongs to uid N`: a different user created `.<harness>project`; each user needs their own checkout or state folder.
+- `predates the runtime user remap`: the image lacks the `claude-env.entrypoint` label; rebuild with `./build.sh --harness <h> <tag> <variant>`.
+- `the Docker daemon remaps user namespaces`: a userns-remapped rootful daemon makes container root a subuid; use a daemon without `userns-remap` or rootless Docker.
+- image-dev and java-docker on a rootless daemon: refused, they need a rootful daemon.
+- `port is already allocated` from docker: another launch took a probed port at the same moment; relaunch.
+- `EACCES` in `/workspace` on macOS: virtiofs caches the owner as whichever UID looked last; keep root out of `/workspace` during parallel installs.
+- java-docker: a `.<harness>project/docker` data-root written under a different UID has to be removed before the next user's launch.
 
 **android: blutter first run, Il2CppDumper and JADX timeouts**
 blutter's first run per Dart version clones and builds the Dart SDK (network, several minutes) into `.<harness>project/blutter`; later runs reuse it. `il2cppdumper` runs the net7 release on .NET 10 through `DOTNET_ROLL_FORWARD=Major`. JADX operations have a 120 s deadline by default; `REA_JADX_OPERATION_TIMEOUT_MS` and `REA_JADX_HEAP_MIB` raise it through the registration env.
 Mirrored in resources/tools/android-notes.md (edit both)
+
+## Multi-user Linux and macOS
+
+One image serves any host user. `claude-env-entrypoint` (the image ENTRYPOINT, `resources/scripts/entrypoint.sh`) reads `CLAUDE_ENV_HOST_UID`, `CLAUDE_ENV_HOST_GID`, `CLAUDE_ENV_HOST_OS` and `CLAUDE_ENV_DAEMON_ROOTLESS` from `launch.sh` and takes the first matching branch: (1) a rootless daemon: **root mode**, the session runs as container root, which is the host user there; (2) the host UID equals the image's: unchanged; (3) macOS with writable `/workspace` and `~/.serena`: unchanged; (4) host UID 0 or invalid: stop; (5) otherwise **remap**: `codeuser`'s UID and primary GID are rewritten in `/etc/passwd` and everything the old UID owns outside the mounts is re-owned (bind mounts are never touched), under a second of work for the c and java images. A container started without `launch.sh` runs unchanged when `/workspace` is writable. Root mode exports `/usr/local/share/claude-env/root-mode.env` (claude: `IS_SANDBOX=1`); a second shell there is `docker exec -u 0 -e HOME=/home/codeuser` (plus `-e IS_SANDBOX=1` for claude). `docker exec -u 0` needs the explicit `-e HOME=/home/codeuser` because in root mode `docker exec` resolves `codeuser` to the image UID, not the root the session runs as. A `docker exec` during a remap can land before the chown has finished. Arduino and Ghidra variants stay codeuser-owned toolchains, so a remapped launch of them copies those trees (about 775 MB for arduino, over 1 GB for Ghidra) into the container layer and is slow; this is documented, not solved. Trees that stay codeuser-owned: the `/usr/local/share/claude-env` directory (every variant's last RUN writes `claude-env.md` there), `/etc/codex`, `/etc/opencode`, home with `.cache`, `.local`, `.npm` and `.config`, plus `/opt/arduino15` and `/opt/ghidra`; the large read-only trees (JDT-LS, Lombok, the claude install) are root-owned, and root-owning must run in the last build stage touching a tree because a later chown undoes it. A new named volume takes the image directory's owner and the remap skips mounts, so a Darwin java-docker data-root volume works only for the image UID. After a remap `--init-groups` gives only `codeuser`'s own supplementary groups; secondary-group writability of host files is not solved.
+
+**Remap mechanics.** The hop to root is `exec sudo`, so sudo stays the parent of the whole session and relays its signals, so terminal resize (SIGWINCH) and Ctrl-C (SIGINT) reach the session. The environment and the argument array reach the root stage through a mode-0600 file in `/dev/shm`, not through sudo's argument list, because `sudo -E` drops `LD_*`, `PYTHONPATH` and `BASH_FUNC_*`, replaces `PATH` and adds `SUDO_*`; `sudo -n true` runs first so a failed hop leaves no file behind. The sudoers drop-in carries `Defaults:codeuser !use_pty`: sudo would otherwise allocate its own pty and leave the original one with the old UID (the root stage re-owns the tty behind fds 0-2). `/etc/passwd` is edited directly instead of with `usermod -u`, which would re-own everything under home including bind mounts and make sudo fail for the still-running old UID. The re-own scan prunes every mount target read from `/proc/self/mountinfo` (`find -xdev` alone still visits mount points); an empty prune list or zero files owned by the old UID stops the remap. Stock `ubuntu` is deleted at build because it holds 1000/1000 and would block a UID-1000 user from remapping onto an image another user built.
+
+**Security.** A shared rootful daemon is not a security boundary: membership of the `docker` group is root-equivalent, and the container is not a multi-user boundary either (`safe.directory = *`). Rootless Docker per user is the isolating setup, with limits: image-dev and java-docker do not run there, device variants are untested there, and the agent runs as container root, which is the host user. Each user needs their own checkout or `.env` and their own state folder; a project shared between users is not supported (the entrypoint stops and names the folder's owner). An image without the `claude-env.entrypoint` label must be rebuilt for rootless daemons and macOS (`launch.sh` refuses it there), and every `Dockerfile.base` change rebuilds all 15 variants.
+
+**macOS (Apple Silicon).** Supported: `java` and `java-angular` (allowlist in `darwin-variants.sh`, shared by `launch.sh` and `build.sh`), on Colima and Docker Desktop, verified with the claude harness only; OrbStack is untested and Docker Desktop with Enhanced Container Isolation is not covered. `launch.sh` refuses other variants and `--raw-io`, `--kmod`, `--pci-device`, `--usb-disk` before creating anything, and warns when the VM has under about 5.5 GiB of memory. It writes a random nonce into the state folder that the container checks, which catches a project path the VM does not share: an unshared path appears as a silent empty directory, not an error. A port held by a native macOS process does not make `docker run` fail on Colima (the loopback probe in `launch.sh` exists for that), and `0.0.0.0` is the only non-loopback publish address that works there. Colima shares only `$HOME` by default and a `mounts:` list in `colima.yaml` replaces that default, so it must also name `$HOME`. Out of scope: running amd64 variants under emulation on Apple Silicon, android's host-adb mapping on macOS, and Ghidra on arm64. Deferred: image-dev and java-docker on macOS wait for the M5 gate (a working macOS run); a root-owned `/opt/ghidra` waits for the first non-builder user of a Ghidra variant. On virtiofs keep root (`sudo`, `docker exec -u 0`) out of `/workspace` during parallel installs, leave Colima's `mountInotify` off and use polling for `ng serve`.
+
+**Host-side scripts and bash 3.2.** `launch.sh`, `build.sh`, `darwin-variants.sh`, `harness/*/host.sh` and `harness/*/providers/*.sh` run on macOS, whose `/bin/bash` is 3.2 with BSD userland: no `${x,,}`/`${x^^}`, associative arrays, namerefs, `mapfile`/`readarray`, `sed -i`, `sha256sum`, `timeout`, `xargs -r`, `case` inside `$( )` or `readlink -f` (outside the Linux-only device functions). `tests/portability-lint.sh` enforces this; run `tests/launch-providers.sh` under `bash:3.2` too.
 
 ## Architecture
 
@@ -700,7 +724,7 @@ Variant Dockerfiles, tool sheets and notes need no change: they build FROM `${HA
 ### Container Lifecycle
 
 1. **Build time** (`Dockerfile.base`, `harness/<name>/Dockerfile`, `Dockerfile.<variant>`): `agent-env-common` installs shared infrastructure and no harness; the harness image adds the agent CLI, its hook file and `ENV HARNESS` / `HARNESS_CMD`; the variant image adds domain toolchain and copies variant-specific Serena config. `VARIANT` env var is baked in. The last `RUN` concatenates `resources/tools/base.md` with the variant's tool sheet into `/usr/local/share/claude-env/claude-env.md` and runs `check-tools.sh` against it, failing the build on a mismatch.
-   - **image-dev / java-docker exception**: `start-dockerd.sh` replaces `init-workspace.sh` as the ENTRYPOINT, shared by both variants. It starts `dockerd-rootless.sh` as codeuser with its output redirected to `/run/user/<uid>/dockerd.log`, polls until the daemon is ready, then execs `init-workspace.sh` to complete the standard init flow.
+   - **image-dev / java-docker exception**: `start-dockerd.sh` replaces `init-workspace.sh` as the ENTRYPOINT, shared by both variants. It runs after `claude-env-entrypoint`'s remap, starts `dockerd-rootless.sh` as codeuser with its output redirected to `/run/claude-env/dockerd.log`, polls until the daemon is ready, then execs `init-workspace.sh` to complete the standard init flow. `/run/claude-env` is UID-independent, so the baked `DOCKER_HOST` and the HEALTHCHECK find the socket after a remap.
 2. **Runtime entry** (`resources/scripts/init-workspace.sh`): The ENTRYPOINT script sources `harness.sh` and `variant.sh`, derives `PERSIST_DIR` from `HARNESS`, runs `harness_provision` (claude: clones/updates claude-config and copies the staged tool sheet to `~/.claude/claude-env.md`; pi: copies it to `~/.pi/agent/APPEND_SYSTEM.md`; either aborts the launch if the image has no sheet), copies Serena config templates, auto-detects project language, indexes via Serena, and registers the MCP server.
 3. **Interactive session**: Drops into bash; user runs `claude` (or `pi`, `codex`, `opencode`) to start AI-assisted coding.
 
@@ -712,7 +736,7 @@ docker run (java-docker)
       v
 ENTRYPOINT start-dockerd.sh
       |-- dockerd-rootless.sh --storage-driver fuse-overlayfs   (background)
-      |-- export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock (runtime UID, not baked-in 1000)
+      |-- export DOCKER_HOST=unix:///run/claude-env/docker.sock (UID-independent; also baked into the ENV)
       |-- poll `docker info` for up to 30s
       |     `-- daemon never ready --> script exits non-zero --> launch fails loudly
       v
@@ -733,7 +757,7 @@ interactive bash  -->  mvn quarkus:dev / mvn test
                     bind-mounted to host .<harness>project/docker --> image pulls survive relaunch
 ```
 
-Host reachability is asymmetric: Testcontainers/Dev Services talk to the daemon over `DOCKER_HOST` and reach inner container ports over the dev container's own loopback, so no port publishing is needed for them. `mvn quarkus:dev` and an attached debugger are the only consumers of the host-published `8080`/`5005` ports (see Troubleshooting above).
+Host reachability is asymmetric: Testcontainers/Dev Services talk to the daemon over `DOCKER_HOST` and reach inner container ports over the dev container's own loopback, so no port publishing is needed for them. `mvn quarkus:dev` and an attached debugger are the only consumers of the host-published `8080`/`5005` ports (on host loopback, host numbers in the launch summary; see Troubleshooting above).
 
 ### Persistence Implementation
 

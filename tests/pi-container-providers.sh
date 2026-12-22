@@ -1,9 +1,9 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Tests for the container half of the pi providers: pi_json_edit,
 # shellcheck disable=SC2034 # the GATEWAY_* variables are read by the sourced provider files
 # pi_drop_provider_state, the gateway models.json regeneration, overrides,
 # the duplicate-ID refusal and the gateway/openrouter provider sequence.
-# Needs only bash and jq. Usage: tests/pi-container-providers.sh
+# Needs only bash and jq, no Docker daemon. Usage: tests/pi-container-providers.sh
 
 set -u
 

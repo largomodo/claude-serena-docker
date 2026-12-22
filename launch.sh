@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Container launch script for all claude-env variants.
 # Usage: ./launch.sh [--harness <name>] [--provider <name>] [--raw-io] [--kmod] [--pci-device <bdf>] [--usb-disk <vid:pid>] <variant> <host_path> [image_tag]
 #   variant:   java | c | c-pico | c-kmod | x86 | snes | 68k | image-dev | java-docker | java-angular | gowin | kicad | arduino | android | fnirsi1013d
@@ -21,6 +21,9 @@
 set -e
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+
+# shellcheck source=darwin-variants.sh
+. "$SCRIPT_DIR/darwin-variants.sh"
 
 TAG="latest"
 
@@ -85,18 +88,20 @@ usage() {
 
 # early_option_value <seen-var> <option> "$@": the shared part of the --harness
 # and --provider branches of scan_early_options. Refuses a repeated option
-# (setting the caller's seen variable on first use), then stores the value of
+# (setting the caller's seen variable, by name, on first use), then stores the value of
 # `--<option> <value>` or `--<option>=<value>` in EARLY_VALUE and the number of
 # extra arguments the caller must shift in EARLY_SHIFT (1 or 0).
+# The seen variable is read with ${!name} and written with printf -v: bash 3.2
+# (macOS) has no local -n.
 early_option_value() {
-    local -n seen_ref="$1"
+    local seen_name="$1"
     local opt="$2"
     shift 2
-    if [ "$seen_ref" = true ]; then
+    if [ "${!seen_name}" = true ]; then
         echo "Error: --$opt given more than once" >&2
         usage
     fi
-    seen_ref=true
+    printf -v "$seen_name" '%s' true
     if [ "$1" = "--$opt" ]; then
         if [ $# -lt 2 ]; then
             echo "Error: --$opt needs a name" >&2
@@ -120,7 +125,7 @@ early_option_value() {
 # value of --pci-device and --usb-disk (a value that looks like --harness is
 # that option's business), and never shifts the real arguments.
 scan_early_options() {
-    # shellcheck disable=SC2034 # set through the early_option_value nameref
+    # shellcheck disable=SC2034 # set through early_option_value's printf -v
     local harness_seen=false provider_seen=false
     HARNESS_NAME="claude"
     PROVIDER_ARG=""
@@ -195,6 +200,7 @@ load_provider() {
 # never print a value, only the variable name and the rule: the gateway URL
 # is private and must not reach any script output.
 
+# shellcheck disable=SC2329 # called only from sourced provider files
 # provider_require_vars <NAME>...: the first name with an empty value fails.
 provider_require_vars() {
     local name
@@ -207,6 +213,7 @@ provider_require_vars() {
     return 0
 }
 
+# shellcheck disable=SC2329 # called only from sourced provider files
 # provider_check_root_url <NAME>: each harness appends its own suffix (none for
 # Anthropic Messages, /v1 for the OpenAI routes), so the value is the bare root.
 provider_check_root_url() {
@@ -241,20 +248,33 @@ if declare -F provider_host_source_names >/dev/null; then
     done < <(provider_host_source_names)
 fi
 unset _name
-declare -A _SHELL_VALUES=()
+# The launch ports (dashboard, ng serve, Java backend, JDWP) and the publish
+# address are protected the same way: CLAUDE_ENV_PORT_<n> and
+# CLAUDE_ENV_PUBLISH_ADDRESS may come from the shell or .env and the shell wins.
+LAUNCH_PORTS="24282 4200 8080 5005"
+SNAPSHOT_NAMES+=(CLAUDE_ENV_PUBLISH_ADDRESS)
+for _port in $LAUNCH_PORTS; do
+    SNAPSHOT_NAMES+=("CLAUDE_ENV_PORT_$_port")
+done
+# Two parallel indexed arrays: bash 3.2 (macOS) has no associative arrays.
+_SHELL_NAMES=()
+_SHELL_VALS=()
 for _name in "${SNAPSHOT_NAMES[@]}"; do
     if [ -n "${!_name:-}" ]; then
-        _SHELL_VALUES[$_name]="${!_name}"
+        _SHELL_NAMES+=("$_name")
+        _SHELL_VALS+=("${!_name}")
     fi
 done
 if [ -f "$SCRIPT_DIR/.env" ]; then
     # shellcheck source=/dev/null
     . "$SCRIPT_DIR/.env"
 fi
-for _name in "${!_SHELL_VALUES[@]}"; do
-    printf -v "$_name" '%s' "${_SHELL_VALUES[$_name]}"
+_i=0
+while [ "$_i" -lt "${#_SHELL_NAMES[@]}" ]; do
+    printf -v "${_SHELL_NAMES[$_i]}" '%s' "${_SHELL_VALS[$_i]}"
+    _i=$((_i + 1))
 done
-unset _name _SHELL_VALUES
+unset _name _port _i _SHELL_NAMES _SHELL_VALS
 # .env is bash: it may define functions, arrays and HARNESS, PROVIDER or
 # PROVIDER_ARG lines. Only the command line and the repository files choose
 # routing, so every hook is dropped and re-derived from them. This guards data
@@ -270,14 +290,28 @@ resolve_provider
 load_provider
 FORWARD_NAMES=()
 
+# The container's entrypoint learns who launched it from these four plain shell
+# variables, passed as -e NAME=VALUE. They are assigned here, after .env, so
+# nothing in .env can claim another identity: the remap decision depends on
+# them. None is secret.
+HOST_OS=$(uname -s)
+CLAUDE_ENV_HOST_UID=$(id -u)
+CLAUDE_ENV_HOST_GID=$(id -g)
+CLAUDE_ENV_HOST_OS=$HOST_OS
+# CLAUDE_ENV_DAEMON_ROOTLESS follows read_daemon_info, which needs a variant
+# only for the memory warning and is therefore called once VARIANT is known.
+
 # set_pci_device <value>: validates the --pci-device value and stores it in
 # PCI_DEVICE; every misuse prints its own message and leaves through usage().
 # Exactly one device per launch: kmod-nodes in the container treats every
 # capture node it finds as belonging to this device. A malformed address and
 # an address with no sysfs entry are hard errors (typos); the sysfs lookup is
 # local, like every other host probe behind these two options.
+# tr, not ${1,,}: bash 3.2 (macOS) has no case-conversion expansion. The same
+# holds for set_usb_disk below.
 set_pci_device() {
-    local value="${1,,}"
+    local value
+    value=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
     if [ -z "$value" ]; then
         echo "Error: --pci-device needs a PCI address (e.g. 0000:01:00.0)" >&2
         usage
@@ -308,7 +342,8 @@ set_pci_device() {
 # is enable_usb_disk's business, after the variant is known. One ID per launch:
 # the container sees exactly one disk, under one fixed name.
 set_usb_disk() {
-    local value="${1,,}"
+    local value
+    value=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
     if ! [[ $value =~ ^[0-9a-f]{4}:[0-9a-f]{4}$ ]]; then
         echo "Error: --usb-disk needs a USB ID (vendor:product in hex, e.g. 0483:5720), got '$1'" >&2
         usage
@@ -364,6 +399,319 @@ check_image_provider_api() {
     fi
     echo "Error: image ${IMAGE_NAME}:${TAG} does not support provider '$PROVIDER' (provider-api label '${label:-missing}', launch.sh needs $PROVIDER_API); rebuild with ./build.sh --harness $HARNESS $TAG $VARIANT" >&2
     exit 1
+}
+
+# read_daemon_info: one docker info call for everything the launcher needs to
+# know about the daemon. Fields are split with parameter expansion, not read:
+# a tab is IFS whitespace and read would collapse an empty field and shift the
+# rest. A failing call leaves every field empty and DAEMON_ROOTLESS false, the
+# same answer the per-use greps gave. docker info shows no name=rootless on
+# Colima or Docker Desktop, so DAEMON_RUNTIME (colima, docker-desktop or
+# unknown) is taken from the daemon's name and operating system.
+read_daemon_info() {
+    local info rest
+    DAEMON_OS=""
+    DAEMON_NAME=""
+    DAEMON_MEMTOTAL=""
+    DAEMON_SECOPTS=""
+    DAEMON_ROOTLESS=false
+    DAEMON_RUNTIME=unknown
+    if ! info=$(docker info --format $'{{.OperatingSystem}}\t{{.Name}}\t{{.MemTotal}}\t{{.SecurityOptions}}' 2>/dev/null); then
+        return 0
+    fi
+    DAEMON_OS=${info%%$'\t'*}
+    rest=${info#*$'\t'}
+    DAEMON_NAME=${rest%%$'\t'*}
+    rest=${rest#*$'\t'}
+    DAEMON_MEMTOTAL=${rest%%$'\t'*}
+    DAEMON_SECOPTS=${rest#*$'\t'}
+    case "$DAEMON_SECOPTS" in
+        *name=rootless*) DAEMON_ROOTLESS=true ;;
+    esac
+    case "$DAEMON_NAME" in
+        colima|colima-*) DAEMON_RUNTIME=colima ;;
+        *)
+            case "$DAEMON_OS" in
+                "Docker Desktop"*) DAEMON_RUNTIME=docker-desktop ;;
+            esac
+            ;;
+    esac
+}
+
+# refuse_darwin_switch <switch>: these switches pass host devices or privileges
+# through a Linux kernel; on macOS the daemon runs in a VM that has none of them.
+refuse_darwin_switch() {
+    echo "Error: $1 is not available on macOS (it needs the Linux host's devices or kernel)" >&2
+    exit 1
+}
+
+# check_host_support: every refusal that depends on the host or the daemon.
+# Read-only, and it runs before the first mkdir so a refusal leaves the project
+# directory untouched.
+# - macOS: only the variants of darwin-variants.sh, and none of the
+#   device/kernel switches.
+# - Linux, userns-remapped daemon (name=userns without name=rootless): container
+#   root is a subuid there, not the caller, so neither root mode nor the remap
+#   applies.
+# - image-dev and java-docker need a rootful daemon: dockerd-rootless.sh cannot
+#   run as container root, which is what a rootless daemon makes of the
+#   container user.
+# - A tcp:// or ssh:// DOCKER_HOST: the local UID means nothing for a remote
+#   daemon's mounts. Only warned about, like the c-kmod and --usb-disk lookups.
+check_host_support() {
+    if [ "$HOST_OS" = Darwin ]; then
+        if ! darwin_variant_allowed "$VARIANT"; then
+            echo "Error: variant '$VARIANT' is not supported on macOS; supported: $(darwin_variants)" >&2
+            exit 1
+        fi
+        if [ "$RAW_IO" = true ]; then refuse_darwin_switch --raw-io; fi
+        if [ "$KMOD" = true ]; then refuse_darwin_switch --kmod; fi
+        if [ -n "$PCI_DEVICE" ]; then refuse_darwin_switch --pci-device; fi
+        if [ -n "$USB_DISK" ]; then refuse_darwin_switch --usb-disk; fi
+    else
+        case "$DAEMON_SECOPTS" in
+            *name=userns*)
+                case "$DAEMON_SECOPTS" in
+                    *name=rootless*) ;;
+                    *)
+                        echo "Error: the Docker daemon remaps user namespaces (userns-remap); container root is a subuid there, not you, so the project mounts cannot be made writable. Use a rootful daemon without userns-remap or rootless Docker." >&2
+                        exit 1
+                        ;;
+                esac
+                ;;
+        esac
+    fi
+    if [ "$DAEMON_ROOTLESS" = true ]; then
+        case "$VARIANT" in
+            image-dev|java-docker)
+                echo "Error: $VARIANT needs a rootful Docker daemon; on a rootless daemon the container user is container root and dockerd-rootless.sh cannot run" >&2
+                exit 1
+                ;;
+        esac
+    fi
+    case "${DOCKER_HOST:-}" in
+        tcp://*|ssh://*)
+            echo "Warning: DOCKER_HOST is a remote daemon; the host UID/GID passed to the container (and the mounts) describe this machine, not the daemon's" >&2
+            ;;
+    esac
+    case "$HOST_OS:$VARIANT" in
+        Darwin:java|Darwin:java-docker|Darwin:java-angular)
+            if [ -n "$DAEMON_MEMTOTAL" ] && [ "$DAEMON_MEMTOTAL" -lt 5905580032 ] 2>/dev/null; then
+                echo "Warning: the Docker VM has less than about 5.5 GiB of memory ($DAEMON_MEMTOTAL bytes); Maven and JDT-LS may be killed. Raise it: colima start --memory 8, or Docker Desktop Settings > Resources" >&2
+            fi
+            ;;
+    esac
+}
+
+# check_image_entrypoint: the image's claude-env.entrypoint label says the
+# image carries the runtime user remap and root mode (entrypoint.sh). Without
+# it the image only works when the host user is UID 1000 on a rootful daemon,
+# so the label is demanded exactly where that assumption fails: a rootless
+# daemon (the bind mounts show up as another user) and macOS. On a rootful
+# Linux daemon an old image keeps working for its builder, so nothing is
+# inspected there. A failing inspect (image not built) is left for docker run
+# to report, as in check_image_provider_api. Read-only.
+check_image_entrypoint() {
+    local label
+    if [ "$DAEMON_ROOTLESS" != true ] && [ "$HOST_OS" != Darwin ]; then
+        return 0
+    fi
+    if ! label=$(docker image inspect --format '{{with .Config.Labels}}{{index . "claude-env.entrypoint"}}{{end}}' "$IMAGE_NAME:$TAG" 2>/dev/null); then
+        return 0
+    fi
+    if [ "$label" = 1 ]; then
+        return 0
+    fi
+    echo "Error: image ${IMAGE_NAME}:${TAG} predates the runtime user remap (claude-env.entrypoint label '${label:-missing}'); rebuild with ./build.sh --harness $HARNESS $TAG $VARIANT" >&2
+    exit 1
+}
+
+# is_port_number <value>: decimal 1..65535, at most five digits (no leading
+# sign, no arithmetic expansion of untrusted text).
+is_port_number() {
+    case "$1" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "${#1}" -le 5 ] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
+# is_ipv4 <value>: dotted quad, each octet 0-255.
+is_ipv4() {
+    local v="$1" o n=0 IFS=.
+    case "$v" in
+        ''|*[!0-9.]*|.*|*.|*..*) return 1 ;;
+    esac
+    for o in $v; do
+        n=$((n + 1))
+        if [ "${#o}" -gt 3 ] || [ "$o" -gt 255 ]; then
+            return 1
+        fi
+    done
+    [ "$n" -eq 4 ]
+}
+
+# is_ipv6 <value>: hex groups of one to four digits separated by colons, at
+# most one :: compression; eight groups without it, at most seven with it.
+# Shape only: docker rejects an address that is well-formed but unusable.
+is_ipv6() {
+    local v="$1" g n=0 IFS=:
+    case "$v" in
+        ''|*[!0-9a-fA-F:]*|*:::*|*::*::*|:[!:]*|*[!:]:) return 1 ;;
+    esac
+    for g in $v; do
+        if [ -z "$g" ]; then
+            continue
+        fi
+        if [ "${#g}" -gt 4 ]; then
+            return 1
+        fi
+        n=$((n + 1))
+    done
+    case "$v" in
+        *::*) [ "$n" -le 7 ] ;;
+        *) [ "$n" -eq 8 ] ;;
+    esac
+}
+
+# port_free <port>: a port is busy when a connect on the IPv4 or the IPv6
+# loopback succeeds. The probe runs in a subshell with stderr discarded because
+# a refused connect is the normal answer. A native macOS process holding a port
+# does not make docker run fail on Colima, which is why the probe exists at all.
+# Two launches probing at the same moment can pick the same port; docker run
+# then fails with status 125 and the relaunch hint at the end of this script.
+port_free() {
+    if (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; then
+        return 1
+    fi
+    if (exec 3<>"/dev/tcp/::1/$1") 2>/dev/null; then
+        return 1
+    fi
+    return 0
+}
+
+# resolve_host_port <container-port>: sets RESOLVED_PORT. CLAUDE_ENV_PORT_<n>
+# (shell or .env) pins the host port and is used as is, because a pin is a
+# decision and a probe result depends on the host. Without a pin the first free
+# port from the nominal one upward is taken, with no bound below 65535.
+resolve_host_port() {
+    local port="$1" var="CLAUDE_ENV_PORT_$1" pin cand
+    pin="${!var:-}"
+    if [ -n "$pin" ]; then
+        if ! is_port_number "$pin"; then
+            echo "Error: $var must be a port number from 1 to 65535, got '$pin'" >&2
+            exit 1
+        fi
+        RESOLVED_PORT="$pin"
+        return 0
+    fi
+    cand="$port"
+    while ! port_free "$cand"; do
+        if [ "$cand" -ge 65535 ]; then
+            echo "Error: no free host port from $port upward; set $var to a free port" >&2
+            exit 1
+        fi
+        cand=$((cand + 1))
+    done
+    RESOLVED_PORT="$cand"
+}
+
+# publish_port <address> <container-port> <host-port>: one -p argument, one
+# HOST_PORTS entry (read by the container as CLAUDE_ENV_HOST_PORTS) and one
+# summary line. An IPv6 address is bracketed in the -p argument and the line.
+publish_port() {
+    local addr="$1"
+    case "$addr" in
+        *:*) addr="[$addr]" ;;
+    esac
+    PORT_ARGS+=(-p "$addr:$3:$2")
+    HOST_PORTS="${HOST_PORTS:+$HOST_PORTS }$2=$3"
+    PORT_LINES+=("Port: $2 -> $addr:$3")
+}
+
+# check_publish_address <addr>: an empty value passes; anything else must be an
+# IP literal, and a non-loopback one draws a warning.
+check_publish_address() {
+    local addr="$1"
+    if [ -z "$addr" ]; then
+        return 0
+    fi
+    if ! is_ipv4 "$addr" && ! is_ipv6 "$addr"; then
+        echo "Error: CLAUDE_ENV_PUBLISH_ADDRESS must be an IPv4 or IPv6 address literal, got '$addr'" >&2
+        exit 1
+    fi
+    if [ "$addr" != 127.0.0.1 ] && [ "$addr" != ::1 ]; then
+        echo "Warning: CLAUDE_ENV_PUBLISH_ADDRESS=$addr makes the app ports ($APP_PORTS) reachable from that address, not only from this machine (on Colima 0.0.0.0 is the only non-loopback value that works)" >&2
+    fi
+}
+
+# variant_ports: every published port of the launch, on the host loopback by
+# default. Three classes, chosen by VARIANT; the dashboard 24282 is a debug-class
+# port for every variant.
+# - APP_PORTS (java-docker: 8080; java-angular: 4200 8080): the application,
+#   published on CLAUDE_ENV_PUBLISH_ADDRESS when set (LAN access is an opt-in)
+#   and on 127.0.0.1 otherwise. 4200 is ng serve (requires --host 0.0.0.0 in
+#   the container, see README); 8080 is the Java backend. Testcontainers reaches
+#   inner mapped ports over the dev container's own loopback and needs no
+#   publishing; these ports exist so `mvn quarkus:dev` and `ng serve` can be
+#   reached from the host.
+# - DEBUG_PORTS (the dashboard, and JDWP 5005 for java-docker and java-angular):
+#   always 127.0.0.1, never follows CLAUDE_ENV_PUBLISH_ADDRESS; a debugger port
+#   or the Serena dashboard must not become LAN-reachable by accident.
+# - FIXED_LOOPBACK_PORTS (android: 8080): mitmdump's listener, paired with
+#   `adb reverse tcp:8080 tcp:8080` on a device, which lands on the host
+#   loopback. It cannot move, so a busy port is an error and
+#   CLAUDE_ENV_PORT_8080 is ignored with a warning. A device Wi-Fi proxy aimed
+#   at the host LAN address cannot reach it; devices connect through adb
+#   reverse.
+# Host ports are free-port-selected from the nominal number upward, so
+# concurrent launches take different ports. CLAUDE_ENV_PUBLISH_ADDRESS must be an
+# IP literal; 0.0.0.0 is the only non-loopback value that works on Colima. Runs
+# before the first mkdir, like every refusal.
+variant_ports() {
+    local port addr
+    APP_PORTS=""
+    DEBUG_PORTS="24282"
+    FIXED_LOOPBACK_PORTS=""
+    PORT_ARGS=()
+    PORT_LINES=()
+    HOST_PORTS=""
+    case "$VARIANT" in
+        java-docker)
+            APP_PORTS="8080"
+            DEBUG_PORTS="24282 5005"
+            ;;
+        java-angular)
+            APP_PORTS="4200 8080"
+            DEBUG_PORTS="24282 5005"
+            ;;
+        android)
+            FIXED_LOOPBACK_PORTS="8080"
+            ;;
+    esac
+    addr="${CLAUDE_ENV_PUBLISH_ADDRESS:-}"
+    check_publish_address "$addr"
+    for port in $DEBUG_PORTS; do
+        resolve_host_port "$port"
+        publish_port 127.0.0.1 "$port" "$RESOLVED_PORT"
+        if [ "$port" = 24282 ]; then
+            DASHBOARD_HOST_PORT="$RESOLVED_PORT"
+        fi
+    done
+    for port in $APP_PORTS; do
+        resolve_host_port "$port"
+        publish_port "${addr:-127.0.0.1}" "$port" "$RESOLVED_PORT"
+    done
+    for port in $FIXED_LOOPBACK_PORTS; do
+        pin="CLAUDE_ENV_PORT_$port"
+        if [ -n "${!pin:-}" ]; then
+            echo "Warning: $pin is ignored for $VARIANT; port $port cannot move" >&2
+        fi
+        if ! port_free "$port"; then
+            echo "Error: host port $port is in use; $VARIANT's mitmdump route pairs it with adb reverse tcp:$port tcp:$port, so it cannot move" >&2
+            exit 1
+        fi
+        publish_port 127.0.0.1 "$port" "$port"
+    done
 }
 
 # Options may appear anywhere on the command line; positionals keep their
@@ -456,12 +804,20 @@ PERSIST_DIR="$ABSOLUTE_PATH/.${HARNESS}project"
 # Everything up to the first mkdir is read-only: a refusal here leaves the
 # project directory untouched. provider_host_setup validates, assigns every
 # variable it forwards and appends to FORWARD_NAMES and PROVIDER_ARGS.
+# DAEMON_ROOTLESS is true only for name=rootless; it feeds the entrypoint's
+# root-mode decision and the rootful-daemon refusals below.
+read_daemon_info
+CLAUDE_ENV_DAEMON_ROOTLESS=$DAEMON_ROOTLESS
+check_host_support
 guard_last_provider
 PROVIDER_ARGS=()
 if declare -F provider_host_setup >/dev/null; then
     provider_host_setup
 fi
 check_image_provider_api
+# Both image checks only read the image label and run before the first mkdir.
+check_image_entrypoint
+variant_ports
 
 mkdir -p "$PERSIST_DIR/.serena"
 touch "$PERSIST_DIR/.bash_history"
@@ -471,7 +827,6 @@ harness_host_prepare
 VARIANT_MOUNTS=()
 DEVICE_ARGS=()
 SECURITY_ARGS=()
-PORT_ARGS=()
 # NETWORK_ARGS holds host-name mappings and network-related env for the
 # container; the docker run line expands it for every variant.
 NETWORK_ARGS=()
@@ -562,28 +917,6 @@ enable_rootless_dind() {
     SECURITY_ARGS+=(--cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined --device /dev/fuse --device /dev/net/tun)
 }
 
-# publish_ports <port>...: variants expose fixed app (8080) and debug (5005)
-# ports; keeping host and container numbers equal lets README instructions
-# work unchanged without per-launch port translation.
-publish_ports() {
-    local port
-    for port in "$@"; do
-        PORT_ARGS+=(-p "$port:$port")
-    done
-}
-
-# publish_loopback_ports <port>...: for listeners that only host-local clients
-# need (android's mitmdump behind adb reverse). Unlike publish_ports it does
-# not bind every host interface, so the service is not reachable from the LAN.
-# A device Wi-Fi proxy aimed at the host LAN address cannot reach such a
-# port; devices connect through adb reverse.
-publish_loopback_ports() {
-    local port
-    for port in "$@"; do
-        PORT_ARGS+=(-p "127.0.0.1:$port:$port")
-    done
-}
-
 # 189=USB bus devices. /run/udev:ro provides udev events for openFPGALoader.
 enable_usb_bus() {
     DEVICE_ARGS+=(-v /dev/bus/usb:/dev/bus/usb -v /run/udev:/run/udev:ro "--device-cgroup-rule=c 189:* rmw")
@@ -664,9 +997,8 @@ warn_grant_limits() {
         && ! grep -q '\[none\]' /sys/kernel/security/lockdown; then
         echo "Warning: host kernel lockdown is active ($(cat /sys/kernel/security/lockdown)); $2 despite $1" >&2
     fi
-    # No timeout: the docker run that follows talks to the same daemon, so a
-    # hung daemon would block that call identically.
-    if docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -Eq 'rootless|userns'; then
+    # DAEMON_SECOPTS comes from read_daemon_info, which already ran.
+    if grep -Eq 'rootless|userns' <<<"$DAEMON_SECOPTS"; then
         echo "Warning: Docker daemon is rootless or userns-remapped; $1 cannot $3" >&2
     fi
 }
@@ -790,7 +1122,7 @@ enable_usb_disk() {
     esac
     # A rootless or userns-remapped daemon cannot create the renamed node
     # (runc fails the container start) and would map root:disk to nobody.
-    if docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -Eq 'rootless|userns'; then
+    if grep -Eq 'rootless|userns' <<<"$DAEMON_SECOPTS"; then
         echo "Error: --usb-disk needs a rootful Docker daemon; a rootless or userns-remapped daemon cannot pass a host disk" >&2
         exit 1
     fi
@@ -959,32 +1291,20 @@ case "$VARIANT" in
         # Same privileges as image-dev's rootless Docker-in-Docker; confined to this variant's
         # launch so plain java-variant use stays unprivileged.
         enable_rootless_dind
-        # Testcontainers reaches inner mapped ports over the dev container's own loopback and needs
-        # no publishing; these two ports are published only so `mvn quarkus:dev` and an attached
-        # debugger can reach the container from the host.
-        publish_ports 8080 5005
         ;;
     # Fullstack variant: java toolchain + Angular CLI, named for what it contains
     # rather than its role.
     java-angular)
         enable_maven_cache
         enable_npm_cache
-        # 4200: ng serve (requires --host 0.0.0.0, see README); 8080: Java backend;
-        # 5005: JVM debugger (mirrors java-docker's rationale; fixed ports collide
-        # across concurrent instances -- same accepted tradeoff).
-        publish_ports 4200 8080 5005
         ;;
     # Android reverse engineering: devices are reached through the host's adb
-    # server, never passed through. 8080 is mitmdump's listener; devices reach
-    # it with `adb reverse tcp:8080 tcp:8080`, which lands on the host's
-    # loopback, so the publish binds 127.0.0.1 and mitmdump is never a
-    # LAN-reachable proxy. The fixed port collides across concurrent instances
-    # (same tradeoff as java-docker).
+    # server, never passed through. Its published port (mitmdump's 8080) is
+    # handled by variant_ports.
     # Static analysis needs no host adb server; only dynamic sessions do.
     android)
         enable_host_adb
         enable_blutter_cache
-        publish_loopback_ports 8080
         ;;
     # Kernel module development: host headers always; device nodes and
     # module loading only through --pci-device / --kmod, handled after this
@@ -1049,6 +1369,14 @@ echo "Project name: $PROJECT_NAME"
 echo "Harness: $HARNESS"
 echo "Provider: $PROVIDER"
 echo "Image: ${IMAGE_NAME}:${TAG}"
+# One line per published port: the host port may differ from the container's
+# when the nominal one was busy or pinned, and the address is loopback unless
+# CLAUDE_ENV_PUBLISH_ADDRESS opted an app port out.
+for _line in "${PORT_LINES[@]}"; do
+    echo "$_line"
+done
+unset _line
+echo "Serena dashboard: http://localhost:$DASHBOARD_HOST_PORT/dashboard/"
 # Printed on every raw-I/O launch so the elevated grant is visible per session.
 if [ "$RAW_IO" = true ]; then
     echo "Raw port I/O: enabled (CAP_SYS_RAWIO) -- use sudo inside the container"
@@ -1093,7 +1421,32 @@ unset _name
 # CLAUDE_ENV_KMOD and CLAUDE_ENV_PCI_DEVICE (empty when not given) follow the
 # same rule; kmod-nodes reads both. CLAUDE_ENV_USB_DISK (the USB ID, empty
 # when not given) likewise. CLAUDE_ENV_PROVIDER (the provider name) is always
-# passed and follows the same rule.
+# passed and follows the same rule. So do CLAUDE_ENV_HOST_UID,
+# CLAUDE_ENV_HOST_GID, CLAUDE_ENV_HOST_OS, CLAUDE_ENV_DAEMON_ROOTLESS,
+# CLAUDE_ENV_HOST_PORTS (the '<container-port>=<host-port>' mappings of
+# variant_ports) and, on macOS only, CLAUDE_ENV_LAUNCH_NONCE and
+# CLAUDE_ENV_HOST_RUNTIME. None of them is secret, which is why they use the
+# NAME=VALUE form.
+#
+# macOS only: a random nonce is written into the state folder and passed to the
+# container, which looks for the same value under /home/codeuser/.serena. An
+# unshared project path is a silent empty directory on Colima; the entrypoint
+# stops on the mismatch. It is written last, after every refusal, so a refused
+# launch leaves the project byte-identical, and the state folder's .gitignore is
+# written here too because init-workspace.sh does not run after an entrypoint
+# stop.
+DARWIN_ARGS=()
+if [ "$HOST_OS" = Darwin ]; then
+    CLAUDE_ENV_LAUNCH_NONCE=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
+    printf '%s\n' "$CLAUDE_ENV_LAUNCH_NONCE" > "$PERSIST_DIR/.launch-nonce"
+    if [ ! -f "$PERSIST_DIR/.gitignore" ]; then
+        printf '*\n' > "$PERSIST_DIR/.gitignore"
+    fi
+    DARWIN_ARGS=(-e "CLAUDE_ENV_LAUNCH_NONCE=$CLAUDE_ENV_LAUNCH_NONCE" -e "CLAUDE_ENV_HOST_RUNTIME=$DAEMON_RUNTIME")
+fi
+
+# Not exec'd and not last under set -e: the status decides the hint below.
+status=0
 docker run -it --rm \
     -v "$ABSOLUTE_PATH:/workspace" \
     -v "$PERSIST_DIR/.serena:/home/codeuser/.serena" \
@@ -1109,10 +1462,23 @@ docker run -it --rm \
     -e "CLAUDE_ENV_PCI_DEVICE=$PCI_DEVICE" \
     -e "CLAUDE_ENV_USB_DISK=$USB_DISK" \
     -e "CLAUDE_ENV_PROVIDER=$PROVIDER" \
-    -p 24282:24282 \
+    -e "CLAUDE_ENV_HOST_UID=$CLAUDE_ENV_HOST_UID" \
+    -e "CLAUDE_ENV_HOST_GID=$CLAUDE_ENV_HOST_GID" \
+    -e "CLAUDE_ENV_HOST_OS=$CLAUDE_ENV_HOST_OS" \
+    -e "CLAUDE_ENV_DAEMON_ROOTLESS=$CLAUDE_ENV_DAEMON_ROOTLESS" \
+    -e "CLAUDE_ENV_HOST_PORTS=$HOST_PORTS" \
+    "${DARWIN_ARGS[@]}" \
     --init \
     "${DEVICE_ARGS[@]}" \
     "${SECURITY_ARGS[@]}" \
     "${PORT_ARGS[@]}" \
     "${NETWORK_ARGS[@]}" \
-    "${IMAGE_NAME}:${TAG}"
+    "${IMAGE_NAME}:${TAG}" || status=$?
+
+# 125 is docker's own failure (as opposed to the container's exit status). Two
+# launches that probed the same free port at the same moment end here.
+if [ "$status" -eq 125 ]; then
+    echo 'If docker reported "port is already allocated", another launch took a probed port at the same moment; relaunch.' >&2
+fi
+# Callers and tests read docker run's status from the launcher's exit code, so it is passed through unchanged.
+exit "$status"

@@ -3,9 +3,10 @@
 Condensed from README.md Troubleshooting > java-docker; edit both.
 
 Quarkus dev mode binds `localhost` by default, so the host-published port
-8080 will not reach it even though `launch.sh` publishes it -- bind
-explicitly: `mvn quarkus:dev -Dquarkus.http.host=0.0.0.0`. The debugger
-listens on 5005.
+8080 will not reach it even though `launch.sh` publishes it (on host
+loopback; the host port may differ: see the launch summary and
+`CLAUDE_ENV_HOST_PORTS`) -- bind explicitly:
+`mvn quarkus:dev -Dquarkus.http.host=0.0.0.0`. The debugger listens on 5005.
 
 Testcontainers needs no `TESTCONTAINERS_*` overrides: `DOCKER_HOST` already
 points at the rootless daemon, and Ryuk works because the daemon that owns

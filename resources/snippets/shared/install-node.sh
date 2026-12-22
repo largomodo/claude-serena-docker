@@ -2,7 +2,8 @@
 # Node.js install shared by Dockerfile.x86, Dockerfile.68k and
 # Dockerfile.android (pin: REA_NODE_VERSION in the x-rea-toolchain anchor of
 # docker-compose.yml) and by Dockerfile.java-angular (pin: NODE_VERSION in its
-# service args). The base image's apt Node is older than the engine range of
+# service args), for amd64 (linux-x64) and arm64 (linux-arm64) as reported by
+# dpkg. The base image's apt Node is older than the engine range of
 # REA and of the Angular CLI, so these images carry their own Node at
 # /opt/node. The two pins are separate because they track different ranges
 # (REA's engines.node, Angular's supported Node versions).
@@ -26,7 +27,18 @@ if [ $# -ne 1 ] || [ -z "$1" ]; then
 fi
 
 NODE_VERSION="$1"
-NODE_DIST="node-v${NODE_VERSION}-linux-x64"
+# dpkg names the architecture the image is built for, which is what the
+# download has to match; uname would report the build host's.
+DPKG_ARCH=$(dpkg --print-architecture)
+case "${DPKG_ARCH}" in
+    amd64) NODE_ARCH=linux-x64 ;;
+    arm64) NODE_ARCH=linux-arm64 ;;
+    *)
+        echo "Error: no Node.js build mapped for architecture ${DPKG_ARCH}" >&2
+        exit 2
+        ;;
+esac
+NODE_DIST="node-v${NODE_VERSION}-${NODE_ARCH}"
 NODE_BASE_URL="https://nodejs.org/dist/v${NODE_VERSION}"
 
 cd /tmp

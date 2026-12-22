@@ -18,14 +18,16 @@ USER root
 RUN npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}" && \
     rm -rf /root/.npm
 
+# Plain COPY, no --chown: the staged hook file and providers stay root-owned,
+# so a UID remap at launch does not copy them.
 # harness.sh is the hook file init-workspace.sh and mcp-reregister source; the
 # Serena context file is what harness_serena_context points at.
-COPY --chown=codeuser:codeuser harness/pi/container.sh /usr/local/share/claude-env/harness.sh
-COPY --chown=codeuser:codeuser harness/pi/serena-context.yml /usr/local/share/claude-env/harness-serena-context.yml
+COPY harness/pi/container.sh /usr/local/share/claude-env/harness.sh
+COPY harness/pi/serena-context.yml /usr/local/share/claude-env/harness-serena-context.yml
 
 # One file per model provider; init-workspace.sh sources the one named by
 # CLAUDE_ENV_PROVIDER.
-COPY --chown=codeuser:codeuser harness/pi/providers/ /usr/local/share/claude-env/providers/
+COPY harness/pi/providers/ /usr/local/share/claude-env/providers/
 
 # Contract version between launch.sh and the provider files in this image;
 # launch.sh refuses an image whose value differs from its PROVIDER_API.

@@ -3,8 +3,10 @@
 Condensed from README.md Usage > 3. Launch (java-angular caveats note) and
 Persistence (npm cache); edit both.
 
-Dev server: `ng serve --host 0.0.0.0`, published ports 4200/8080/5005. For
-a backend proxy, use a `proxy.conf.json` mapping `/api` to
+Dev server: `ng serve --host 0.0.0.0`; ports 4200/8080/5005 are published on
+host loopback, and the host port may differ (launch.sh prints each mapping;
+inside the container `CLAUDE_ENV_HOST_PORTS` lists them). For a backend
+proxy, use a `proxy.conf.json` mapping `/api` to
 `http://localhost:8080` via `ng serve --proxy-config proxy.conf.json`, a
 single origin with no CORS needed in dev.
 

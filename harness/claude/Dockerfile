@@ -8,7 +8,11 @@ FROM agent-env-common:${BASE_TAG}
 USER codeuser
 WORKDIR /home/codeuser
 
-RUN curl -fsSL https://claude.ai/install.sh | bash
+# The installer runs the claude binary, which leaves a socket under
+# /tmp/cc-socks. It is removed in this same RUN: a later layer cannot delete
+# the stale socket on fuse-overlayfs (ENXIO), and the UID remap at launch would
+# otherwise meet a file it cannot re-own.
+RUN curl -fsSL https://claude.ai/install.sh | bash && rm -rf /tmp/cc-socks
 ENV DISABLE_AUTOUPDATER=1
 
 USER root
@@ -22,12 +26,14 @@ RUN chmod 644 /etc/claude-code/managed-settings.json
 
 COPY --chown=codeuser:codeuser harness/claude/.bash_aliases /home/codeuser/.bash_aliases
 
+# Plain COPY, no --chown: the staged hook file and providers stay root-owned,
+# so a UID remap at launch does not copy them.
 # harness.sh is the hook file init-workspace.sh and mcp-reregister source.
-COPY --chown=codeuser:codeuser harness/claude/container.sh /usr/local/share/claude-env/harness.sh
+COPY harness/claude/container.sh /usr/local/share/claude-env/harness.sh
 
 # One file per model provider; init-workspace.sh sources the one named by
 # CLAUDE_ENV_PROVIDER.
-COPY --chown=codeuser:codeuser harness/claude/providers/ /usr/local/share/claude-env/providers/
+COPY harness/claude/providers/ /usr/local/share/claude-env/providers/
 
 # Contract version between launch.sh and the provider files in this image;
 # launch.sh refuses an image whose value differs from its PROVIDER_API.
@@ -42,8 +48,21 @@ ENV HARNESS=claude HARNESS_CMD=claude CLAUDE_ENV_DEFAULT_PROVIDER=anthropic
 # The version check runs before the cleanup because a first run may create
 # ~/.claude; the image must ship neither it nor ~/.claude.json, which the
 # launch mounts supply.
+# A socket directory the version run itself creates under /tmp/cc-socks is
+# removed here for the same reason as after the install.
 USER codeuser
-RUN $HARNESS_CMD --version && rm -rf /home/codeuser/.claude /home/codeuser/.claude.json
+RUN $HARNESS_CMD --version && rm -rf /home/codeuser/.claude /home/codeuser/.claude.json /tmp/cc-socks
+
+# Root-owned and world-readable: DISABLE_AUTOUPDATER=1 means nothing writes
+# here at runtime, and the 312 MB binary would otherwise dominate the copy a
+# UID remap makes.
+USER root
+RUN chown -R root:root /home/codeuser/.local/share/claude && \
+    chmod -R a+rX /home/codeuser/.local/share/claude
+
+# Environment entrypoint.sh exports in root mode only (rootless daemon), where
+# the session runs as container root.
+COPY harness/claude/root-mode.env /usr/local/share/claude-env/root-mode.env
 
 # trafilatura default user agent: current Chrome major, looked up at build time
 # and written into the installed package (one line of downloads.py plus the

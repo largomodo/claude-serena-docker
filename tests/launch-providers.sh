@@ -1,26 +1,41 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Host-side test for the provider plumbing in launch.sh and the harness provider
 # files. Needs no Docker daemon: a fake `docker` first on PATH answers
-# `image inspect` and records the `docker run` argument vector. Runs a temp copy
-# of launch.sh and harness/ with a fixture .env of fake values and never reads
-# the repository's .env. Every launch uses variant c, which probes nothing on
-# the host. Usage: tests/launch-providers.sh
+# `image inspect`, `info`, `compose version` and `buildx version`, and records the
+# `docker run`, `docker build` and `docker compose build` argument vectors. Runs a
+# temp copy of launch.sh, build.sh, darwin-variants.sh and harness/ with a fixture
+# .env of fake values and never reads the repository's .env. Launches use variant
+# c unless a cell needs another; every launch pins CLAUDE_ENV_PORT_24282 so no
+# check depends on the host's free ports. The suite also runs under bash 3.2
+# (docker run --rm -v "$PWD":/repo:ro bash:3.2 bash /repo/tests/launch-providers.sh);
+# the guard BUSYBOX skips what fails there because of busybox, not bash.
+# Usage: tests/launch-providers.sh
 
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(dirname "$HERE")
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+trap 'release_port; rm -rf "$TMP"' EXIT
 
 PASS=0
 FAIL=0
+SKIP=0
 NPROJ=0
 RC=0
 P=""
 RUN_FILE="$TMP/run.vec"
 ENV_FILE="$TMP/run.env"
+BUILD_FILE="$TMP/build.vec"
 LAUNCH_ENV=()
+HOLD_PID=""
+
+# BUSYBOX is true when the userland is busybox (the bash:3.2 image is Alpine).
+BUSYBOX=false
+LS_HELP=$(ls --help 2>&1 || true)
+case "$LS_HELP" in
+    *[Bb]usy[Bb]ox*) BUSYBOX=true ;;
+esac
 
 # Fake values; none may ever appear in the recorded docker run vector (no secret value on the docker run argument list).
 SECRETS=(fixture-oauth-secret fixture-openrouter-secret fixture-gateway-secret
@@ -28,6 +43,8 @@ SECRETS=(fixture-oauth-secret fixture-openrouter-secret fixture-gateway-secret
 
 ok() { PASS=$((PASS + 1)); }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1" >&2; }
+# skip <description> <reason>: a check that cannot run here; the reason is printed.
+skip() { SKIP=$((SKIP + 1)); echo "SKIP: $1: $2" >&2; }
 
 # check <description> <command...>: passes when the command succeeds.
 check() {
@@ -46,14 +63,41 @@ check_not() {
 setup_repo() {
     mkdir -p "$TMP/repo" "$TMP/bin"
     cp "$REPO/launch.sh" "$TMP/repo/launch.sh"
+    cp "$REPO/build.sh" "$TMP/repo/build.sh"
+    cp "$REPO/darwin-variants.sh" "$TMP/repo/darwin-variants.sh"
     cp -r "$REPO/harness" "$TMP/repo/harness"
+    : > "$TMP/repo/docker-compose.yml"
     cat > "$TMP/bin/docker" <<'FAKE'
-#!/bin/bash
+#!/usr/bin/env bash
 # Fake docker for tests/launch-providers.sh.
 case "$1" in
     image)
-        printf '%s\n' "${FAKE_LABEL-1}"
+        # Two labels are read: claude-env.provider-api (FAKE_LABEL) and
+        # claude-env.entrypoint (FAKE_EP_LABEL), told apart by the format.
+        case "$*" in
+            *claude-env.entrypoint*) printf '%s\n' "${FAKE_EP_LABEL-1}" ;;
+            *) printf '%s\n' "${FAKE_LABEL-1}" ;;
+        esac
         exit "${FAKE_INSPECT_STATUS:-0}"
+        ;;
+    info)
+        printf '%s\t%s\t%s\t%s\n' "${FAKE_OS-Ubuntu}" "${FAKE_DAEMON_NAME-host}" \
+            "${FAKE_MEMTOTAL-16000000000}" "${FAKE_SECOPTS-[name=seccomp,profile=default]}"
+        exit "${FAKE_INFO_STATUS:-0}"
+        ;;
+    compose)
+        case "$2" in
+            version) exit "${FAKE_COMPOSE_STATUS:-0}" ;;
+            build) printf '%s\0' "compose" "$@" "--END--" >> "$FAKE_BUILD_FILE" ;;
+        esac
+        exit 0
+        ;;
+    buildx)
+        exit "${FAKE_BUILDX_STATUS:-0}"
+        ;;
+    build)
+        printf '%s\0' "$@" "--END--" >> "$FAKE_BUILD_FILE"
+        exit 0
         ;;
     run)
         shift
@@ -68,11 +112,39 @@ case "$1" in
                 esac
             fi
         done
+        exit "${FAKE_RUN_STATUS:-0}"
         ;;
 esac
 exit 0
 FAKE
-    chmod +x "$TMP/bin/docker"
+    # uname and id shims: FAKE_UNAME makes the launcher see macOS, FAKE_ID_U and
+    # FAKE_ID_G let the build tests use macOS IDs. Without the variables each
+    # shim runs the real tool found on the PATH after this directory.
+    cat > "$TMP/bin/uname" <<'FAKE'
+#!/usr/bin/env bash
+if [ "${1-}" = -s ] && [ -n "${FAKE_UNAME-}" ]; then
+    echo "$FAKE_UNAME"
+    exit 0
+fi
+here=$(cd "$(dirname "$0")" && pwd)
+IFS=:
+for p in $PATH; do
+    if [ "$p" != "$here" ] && [ -x "$p/uname" ]; then exec "$p/uname" "$@"; fi
+done
+exit 127
+FAKE
+    cat > "$TMP/bin/id" <<'FAKE'
+#!/usr/bin/env bash
+if [ "${1-}" = -u ] && [ -n "${FAKE_ID_U-}" ]; then echo "$FAKE_ID_U"; exit 0; fi
+if [ "${1-}" = -g ] && [ -n "${FAKE_ID_G-}" ]; then echo "$FAKE_ID_G"; exit 0; fi
+here=$(cd "$(dirname "$0")" && pwd)
+IFS=:
+for p in $PATH; do
+    if [ "$p" != "$here" ] && [ -x "$p/id" ]; then exec "$p/id" "$@"; fi
+done
+exit 127
+FAKE
+    chmod +x "$TMP/bin/docker" "$TMP/bin/uname" "$TMP/bin/id"
 }
 
 # write_env [extra lines]: the fixture .env. Some lines carry `export`, some do
@@ -105,10 +177,31 @@ new_project() {
 
 # launch <args...>: runs the copied launch.sh; sets RC, stdout in $TMP/out,
 # stderr in $TMP/err, the run vector in RUN_FILE and -e values in ENV_FILE.
+# CLAUDE_ENV_PORT_24282 is pinned for every launch; a cell that needs the probe
+# puts -u CLAUDE_ENV_PORT_24282 into LAUNCH_ENV (env needs its options before any
+# assignment, hence the pin comes after LAUNCH_ENV and is dropped when LAUNCH_ENV
+# names the variable). ${a[@]+"${a[@]}"} is the form
+# that expands a possibly empty array under set -u in bash 3.2.
 launch() {
+    local pin=(CLAUDE_ENV_PORT_24282=24282) joined=" " item
+    for item in ${LAUNCH_ENV[@]+"${LAUNCH_ENV[@]}"}; do
+        joined="$joined$item "
+    done
+    case "$joined" in
+        *" CLAUDE_ENV_PORT_24282"*) pin=() ;;
+    esac
     rm -f "$RUN_FILE" "$ENV_FILE"
-    (cd "$TMP/repo" && env "${LAUNCH_ENV[@]}" PATH="$TMP/bin:$PATH" \
+    (cd "$TMP/repo" && env ${LAUNCH_ENV[@]+"${LAUNCH_ENV[@]}"} ${pin[@]+"${pin[@]}"} PATH="$TMP/bin:$PATH" \
         FAKE_RUN_FILE="$RUN_FILE" FAKE_ENV_FILE="$ENV_FILE" bash ./launch.sh "$@") \
+        > "$TMP/out" 2> "$TMP/err"
+    RC=$?
+}
+
+# build <args...>: runs the copied build.sh with the fake docker; sets RC and
+# leaves the docker build and docker compose build vectors in BUILD_FILE.
+build() {
+    rm -f "$BUILD_FILE"
+    (cd "$TMP/repo" && env PATH="$TMP/bin:$PATH" FAKE_BUILD_FILE="$BUILD_FILE" bash ./build.sh "$@") \
         > "$TMP/out" 2> "$TMP/err"
     RC=$?
 }
@@ -129,9 +222,46 @@ vec_has_secret() {
 forwarded_value() { grep "^$1=" "$ENV_FILE" | cut -d= -f2-; }
 err_has() { grep -qF -- "$1" "$TMP/err"; }
 out_has() { grep -qF -- "$1" "$TMP/out"; }
-snap() { (cd "$1" && find . | sort && find . -type f -print0 | sort -z | xargs -0 -r sha256sum); }
+# snap <dir>: the file list plus a checksum of every file; equal output before
+# and after a refused launch shows the project directory is byte-identical.
+# cksum is in POSIX, busybox and macOS alike, unlike sha256sum.
+snap() { (cd "$1" && find . | sort && find . -type f | sort | while IFS= read -r f; do cksum "$f"; done); }
 dir_empty() { [ -z "$(ls -A "$1")" ]; }
 image_arg() { vec_tokens | tail -n 1; }
+build_tokens() { tr '\0' '\n' < "$BUILD_FILE"; }
+build_has() { build_tokens | grep -qxF -- "$1"; }
+
+# probe_busy <port>: true when a connect on the IPv4 or IPv6 loopback succeeds,
+# the same test launch.sh applies.
+probe_busy() {
+    (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null || (exec 3<>"/dev/tcp/::1/$1") 2>/dev/null
+}
+# first_free <port>: the first port from <port> upward that probe_busy calls free.
+first_free() {
+    local p="$1"
+    while probe_busy "$p"; do p=$((p + 1)); done
+    echo "$p"
+}
+# hold_port <port>: best-effort listener on 127.0.0.1 (needs python3); true when
+# the port answers afterwards, whoever holds it.
+hold_port() {
+    command -v python3 >/dev/null 2>&1 || return 1
+    python3 -c 'import socket, sys, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1])))
+s.listen(5)
+time.sleep(120)' "$1" 2>/dev/null &
+    HOLD_PID=$!
+    sleep 1
+    probe_busy "$1"
+}
+release_port() {
+    if [ -n "$HOLD_PID" ]; then
+        kill "$HOLD_PID" 2>/dev/null
+        HOLD_PID=""
+    fi
+}
 
 # assert_launched <description>: exit 0, a recorded vector, and no secret value on it.
 assert_launched() {
@@ -570,8 +700,344 @@ cell_opencode_gateway() {
     write_env
 }
 
+# The four variables the entrypoint decides the remap by are assigned by the
+# launcher after .env, so .env cannot claim another identity.
+cell_host_identity() {
+    local before after
+    write_env 'CLAUDE_ENV_HOST_UID=0'
+    new_project
+    launch c "$P"
+    assert_launched "host identity"
+    check "host identity: UID" e_has "CLAUDE_ENV_HOST_UID=$(id -u)"
+    check "host identity: GID" e_has "CLAUDE_ENV_HOST_GID=$(id -g)"
+    check "host identity: OS" e_has "CLAUDE_ENV_HOST_OS=$(uname -s)"
+    check "host identity: rootful daemon" e_has CLAUDE_ENV_DAEMON_ROOTLESS=false
+    write_env
+
+    new_project
+    FAKE_SECOPTS='[name=seccomp,profile=default name=rootless]' launch c "$P"
+    assert_launched "rootless daemon"
+    check "rootless daemon: flag" e_has CLAUDE_ENV_DAEMON_ROOTLESS=true
+
+    new_project
+    before=$(snap "$P")
+    FAKE_SECOPTS='[name=seccomp,profile=default name=userns]' launch c "$P"
+    after=$(snap "$P")
+    assert_refused "userns-remapped daemon" "remaps user namespaces"
+    check "userns-remapped daemon: project byte-identical" test "$before" = "$after"
+
+    new_project
+    LAUNCH_ENV=(DOCKER_HOST=tcp://remote.invalid:2375)
+    launch c "$P"
+    LAUNCH_ENV=()
+    assert_launched "remote DOCKER_HOST"
+    check "remote DOCKER_HOST: warning" err_has "DOCKER_HOST is a remote daemon"
+}
+
+cell_rootless() {
+    local v before after
+    new_project
+    before=$(snap "$P")
+    FAKE_SECOPTS='[name=seccomp,profile=default name=rootless]' FAKE_EP_LABEL="" launch c "$P"
+    after=$(snap "$P")
+    assert_refused "rootless, image without entrypoint label" "predates the runtime user remap"
+    check "rootless, old image: message names the rebuild" err_has "rebuild with ./build.sh --harness claude latest c"
+    check "rootless, old image: project byte-identical" test "$before" = "$after"
+
+    new_project
+    FAKE_EP_LABEL="" launch c "$P"
+    assert_launched "rootful, image without entrypoint label"
+
+    for v in image-dev java-docker; do
+        new_project
+        before=$(snap "$P")
+        FAKE_SECOPTS='[name=seccomp,profile=default name=rootless]' launch "$v" "$P"
+        after=$(snap "$P")
+        assert_refused "$v on a rootless daemon" "needs a rootful Docker daemon"
+        check "$v on a rootless daemon: project byte-identical" test "$before" = "$after"
+    done
+    new_project
+    launch image-dev "$P"
+    assert_launched "image-dev on a rootful daemon"
+}
+
+# Pins keep every assertion independent of the host's free ports; the one probe
+# check computes its expectation with the same /dev/tcp test.
+cell_ports() {
+    local before after v exp pins
+    pins=(CLAUDE_ENV_PORT_24282=24283 CLAUDE_ENV_PORT_5005=15005 CLAUDE_ENV_PORT_4200=14200 CLAUDE_ENV_PORT_8080=18080)
+    new_project
+    LAUNCH_ENV=("${pins[@]}")
+    launch java-angular "$P"
+    LAUNCH_ENV=()
+    assert_launched "ports: java-angular pinned"
+    check "ports: dashboard pin" vec_has 127.0.0.1:24283:24282
+    check "ports: 4200 pin" vec_has 127.0.0.1:14200:4200
+    check "ports: 8080 pin" vec_has 127.0.0.1:18080:8080
+    check "ports: 5005 pin" vec_has 127.0.0.1:15005:5005
+    check "ports: no literal dashboard publish" test "$(vec_tokens | grep -cxF 24282:24282)" -eq 0
+    check "ports: HOST_PORTS equals the summary" e_has "CLAUDE_ENV_HOST_PORTS=24282=24283 5005=15005 4200=14200 8080=18080"
+    check "ports: summary dashboard line" out_has "Port: 24282 -> 127.0.0.1:24283"
+    check "ports: summary app line" out_has "Port: 4200 -> 127.0.0.1:14200"
+    check "ports: dashboard URL" out_has "Serena dashboard: http://localhost:24283/dashboard/"
+
+    new_project
+    LAUNCH_ENV=("${pins[@]}" CLAUDE_ENV_PUBLISH_ADDRESS=0.0.0.0)
+    launch java-angular "$P"
+    LAUNCH_ENV=()
+    assert_launched "ports: publish address 0.0.0.0"
+    check "ports: app ports follow the address" vec_has 0.0.0.0:14200:4200
+    check "ports: 8080 follows the address" vec_has 0.0.0.0:18080:8080
+    check "ports: JDWP stays on loopback" vec_has 127.0.0.1:15005:5005
+    check "ports: dashboard stays on loopback" vec_has 127.0.0.1:24283:24282
+    check "ports: non-loopback warning" err_has "CLAUDE_ENV_PUBLISH_ADDRESS=0.0.0.0"
+
+    new_project
+    LAUNCH_ENV=("${pins[@]}" CLAUDE_ENV_PUBLISH_ADDRESS=::1)
+    launch java-angular "$P"
+    LAUNCH_ENV=()
+    assert_launched "ports: IPv6 loopback address"
+    check "ports: IPv6 address is bracketed" vec_has "[::1]:14200:4200"
+    check_not "ports: IPv6 loopback draws no warning" err_has "Warning: CLAUDE_ENV_PUBLISH_ADDRESS"
+
+    write_env 'CLAUDE_ENV_PUBLISH_ADDRESS=0.0.0.0'
+    new_project
+    LAUNCH_ENV=("${pins[@]}")
+    launch java-angular "$P"
+    check "ports: address from .env" vec_has 0.0.0.0:14200:4200
+    LAUNCH_ENV=("${pins[@]}" CLAUDE_ENV_PUBLISH_ADDRESS=127.0.0.1)
+    launch java-angular "$P"
+    LAUNCH_ENV=()
+    check "ports: shell address wins over .env" vec_has 127.0.0.1:14200:4200
+    write_env
+
+    for v in localhost 999.1.1.1 1.2.3 ::: 1:2:3:4:5:6:7:8:9 12345::1::2; do
+        new_project
+        before=$(snap "$P")
+        LAUNCH_ENV=("${pins[@]}" "CLAUDE_ENV_PUBLISH_ADDRESS=$v")
+        launch java-angular "$P"
+        LAUNCH_ENV=()
+        after=$(snap "$P")
+        assert_refused "ports: publish address '$v'" "CLAUDE_ENV_PUBLISH_ADDRESS must be an IPv4 or IPv6 address literal"
+        check "ports: publish address '$v': project byte-identical" test "$before" = "$after"
+    done
+    for v in abc 0 65536 -1; do
+        new_project
+        before=$(snap "$P")
+        LAUNCH_ENV=("CLAUDE_ENV_PORT_4200=$v")
+        launch java-angular "$P"
+        LAUNCH_ENV=()
+        after=$(snap "$P")
+        assert_refused "ports: pin '$v'" "CLAUDE_ENV_PORT_4200 must be a port number from 1 to 65535"
+        check "ports: pin '$v': project byte-identical" test "$before" = "$after"
+    done
+
+    exp=$(first_free 24282)
+    new_project
+    LAUNCH_ENV=(-u CLAUDE_ENV_PORT_24282)
+    launch c "$P"
+    LAUNCH_ENV=()
+    assert_launched "ports: dashboard probe"
+    check "ports: dashboard takes the first free port" out_has "Port: 24282 -> 127.0.0.1:$exp"
+
+    new_project
+    FAKE_RUN_STATUS=125 launch c "$P"
+    check "ports: docker run status 125 is returned" test "$RC" -eq 125
+    check "ports: status 125 prints the relaunch hint" err_has "another launch took a probed port"
+    FAKE_RUN_STATUS=3 launch c "$P"
+    check "ports: other docker run status is returned unchanged" test "$RC" -eq 3
+    check_not "ports: other status prints no hint" err_has "another launch took a probed port"
+
+    cell_ports_android
+}
+
+# android's 8080 pairs with adb reverse and cannot move: loopback only, never
+# shifted, a busy port is an error.
+cell_ports_android() {
+    local before after
+    if probe_busy 8080; then
+        skip "ports: android 8080 checks" "host port 8080 is already in use"
+        return 0
+    fi
+    new_project
+    LAUNCH_ENV=(CLAUDE_ENV_PORT_8080=9999 CLAUDE_ENV_PUBLISH_ADDRESS=0.0.0.0)
+    launch android "$P"
+    LAUNCH_ENV=()
+    assert_launched "ports: android"
+    check "ports: android 8080 on loopback, not shifted" vec_has 127.0.0.1:8080:8080
+    check_not "ports: android 8080 ignores the publish address" vec_has 0.0.0.0:8080:8080
+    check "ports: android pin warning" err_has "CLAUDE_ENV_PORT_8080 is ignored"
+
+    if hold_port 8080; then
+        new_project
+        before=$(snap "$P")
+        launch android "$P"
+        after=$(snap "$P")
+        assert_refused "ports: android with 8080 busy" "host port 8080 is in use"
+        check "ports: android 8080 busy: project byte-identical" test "$before" = "$after"
+    else
+        skip "ports: android 8080 busy refusal" "no listener could be started (python3 missing?)"
+    fi
+    release_port
+}
+
+# FAKE_UNAME=Darwin makes the launcher see macOS. Every refusal leaves the
+# project byte-identical; the nonce exists only after the last refusal.
+cell_darwin() {
+    local v before after
+    new_project
+    before=$(snap "$P")
+    FAKE_UNAME=Darwin launch c "$P"
+    after=$(snap "$P")
+    assert_refused "darwin variant off the allowlist" "variant 'c' is not supported on macOS"
+    check "darwin variant refusal lists the allowlist" err_has "supported: java java-angular"
+    check "darwin variant refusal: project byte-identical" test "$before" = "$after"
+
+    for v in --raw-io --kmod "--usb-disk 0483:5720"; do
+        new_project
+        before=$(snap "$P")
+        # shellcheck disable=SC2086 # $v is one switch or a switch and its value
+        FAKE_UNAME=Darwin launch $v java "$P"
+        after=$(snap "$P")
+        assert_refused "darwin $v" "is not available on macOS"
+        check "darwin $v: project byte-identical" test "$before" = "$after"
+    done
+    new_project
+    before=$(snap "$P")
+    FAKE_UNAME=Darwin launch --pci-device 0000:00:00.0 java "$P"
+    after=$(snap "$P")
+    check "darwin --pci-device: refused" test "$RC" -eq 1
+    check "darwin --pci-device: docker run not reached" test ! -e "$RUN_FILE"
+    check "darwin --pci-device: project byte-identical" test "$before" = "$after"
+
+    new_project
+    before=$(snap "$P")
+    FAKE_UNAME=Darwin FAKE_EP_LABEL="" launch java "$P"
+    after=$(snap "$P")
+    assert_refused "darwin image without entrypoint label" "predates the runtime user remap"
+    check "darwin old image: project byte-identical" test "$before" = "$after"
+
+    new_project
+    FAKE_UNAME=Darwin FAKE_DAEMON_NAME=colima launch java "$P"
+    assert_launched "darwin java"
+    check "darwin: nonce file written" test -f "$P/.claudeproject/.launch-nonce"
+    check "darwin: nonce passed equals the file" e_has "CLAUDE_ENV_LAUNCH_NONCE=$(cat "$P/.claudeproject/.launch-nonce")"
+    if [ "$BUSYBOX" = true ]; then
+        skip "darwin: nonce is 32 hex digits" "busybox od may not take -An -tx1 -N16"
+    else
+        check "darwin: nonce is 32 hex digits" test "$(tr -d '\n' < "$P/.claudeproject/.launch-nonce" | grep -cE '^[0-9a-f]{32}$')" -eq 1
+    fi
+    check "darwin: state folder .gitignore written" test -f "$P/.claudeproject/.gitignore"
+    check "darwin: runtime from the daemon name" e_has CLAUDE_ENV_HOST_RUNTIME=colima
+    check "darwin: host OS passed" e_has CLAUDE_ENV_HOST_OS=Darwin
+    check_not "darwin: enough memory draws no warning" err_has "less than about 5.5 GiB"
+
+    new_project
+    FAKE_UNAME=Darwin FAKE_MEMTOTAL=4000000000 launch java "$P"
+    assert_launched "darwin low memory"
+    check "darwin low memory: warning" err_has "less than about 5.5 GiB"
+
+    new_project
+    launch c "$P"
+    check_not "linux: no nonce file" test -e "$P/.claudeproject/.launch-nonce"
+    check_not "linux: no nonce variable" e_has_name CLAUDE_ENV_LAUNCH_NONCE
+    check_not "linux: no runtime variable" e_has_name CLAUDE_ENV_HOST_RUNTIME
+}
+
+# build.sh against the fake docker: build arguments, the macOS allowlist and the
+# plugin checks.
+cell_build() {
+    FAKE_UNAME=Darwin FAKE_ID_U=501 FAKE_ID_G=20 build latest java
+    check "build: macOS user builds" test "$RC" -eq 0
+    check "build: UID 501 passed" build_has USER_UID=501
+    check "build: GID 20 passed" build_has USER_GID=20
+    check "build: compose names the variant" build_has java
+
+    FAKE_ID_U=0 FAKE_ID_G=0 build
+    check "build: root builder succeeds" test "$RC" -eq 0
+    check "build: UID 0 becomes 1000" build_has USER_UID=1000
+    check "build: GID 0 becomes 1000" build_has USER_GID=1000
+    check_not "build: no UID 0 left" build_has USER_UID=0
+
+    FAKE_UNAME=Darwin build latest c
+    check "build: darwin variant refusal exit" test "$RC" -eq 1
+    check "build: darwin variant refusal message" err_has "does not build on macOS; supported: java java-angular"
+    check "build: darwin refusal precedes every docker call" test ! -e "$BUILD_FILE"
+
+    FAKE_UNAME=Darwin build
+    check "build: darwin without a variant builds" test "$RC" -eq 0
+    check "build: darwin compose gets java" build_has java
+    check "build: darwin compose gets java-angular" build_has java-angular
+
+    build
+    check_not "build: linux without a variant names no service" build_has java-angular
+
+    FAKE_COMPOSE_STATUS=1 build
+    check "build: missing compose plugin refused" test "$RC" -eq 1
+    check "build: missing compose message" err_has "'docker compose' is not available"
+    check "build: compose check precedes every docker build" test ! -e "$BUILD_FILE"
+    FAKE_BUILDX_STATUS=1 build
+    check "build: missing buildx plugin refused" test "$RC" -eq 1
+    check "build: missing buildx message" err_has "'docker buildx' is not available"
+
+    build -h
+    check "build: -h exits 1" test "$RC" -eq 1
+    check "build: usage explains the single positional" err_has "./build.sh java builds every variant with tag java"
+}
+
+# The lint must pass on the tree and must fail, naming file:line, on a scratch
+# copy of launch.sh with each forbidden construct appended on its own line.
+cell_lint() {
+    local lintroot="$TMP/lintroot" construct n
+    check "lint: tests/portability-lint.sh passes on the tree" bash "$REPO/tests/portability-lint.sh"
+    mkdir -p "$lintroot"
+    cp -r "$TMP/repo/." "$lintroot/"
+    while IFS= read -r construct; do
+        cp "$TMP/repo/launch.sh" "$lintroot/launch.sh"
+        printf '%s\n' "$construct" >> "$lintroot/launch.sh"
+        n=$(wc -l < "$lintroot/launch.sh" | tr -d ' ')
+        PORTABILITY_LINT_ROOT="$lintroot" bash "$REPO/tests/portability-lint.sh" > "$TMP/out" 2> "$TMP/err"
+        RC=$?
+        check "lint: '$construct' fails the lint" test "$RC" -eq 1
+        check "lint: '$construct' is named at launch.sh:$n" out_has "launch.sh:$n:"
+    done <<'EOF'
+x=${y,,}
+x=${y^^}
+x=${y,}
+x=${y^}
+x=${y,,[A]}
+declare -A m
+local -A m
+typeset -A m
+declare -n r=x
+typeset -n r=x
+mapfile -t a < f
+readarray -t a < f
+sed -i s/a/b/ f
+sed -Ei s/a/b/ f
+sed -n -i p f
+sed --in-place s/a/b/ f
+sha256sum f
+timeout 3 true
+if timeout 3 true; then :; fi
+! timeout 3 true
+xargs -r true
+xargs --no-run-if-empty true
+x=$(case a in a) :;; esac)
+declare -g -A m
+local -r -A m
+sed -e s/a/b/ -i f
+sed -n -e p -i f
+time timeout 3 true
+nohup timeout 3 true
+nice timeout 3 true
+xargs timeout 3 true
+readlink -f x
+EOF
+}
+
 finish() {
-    echo "$PASS passed, $FAIL failed"
+    echo "$PASS passed, $FAIL failed, $SKIP skipped"
     [ "$FAIL" -eq 0 ]
 }
 
@@ -592,4 +1058,10 @@ cell_error_exits
 cell_last_provider_guard
 cell_image_label
 cell_dockerfile_agreement
+cell_host_identity
+cell_rootless
+cell_ports
+cell_darwin
+cell_build
+cell_lint
 finish

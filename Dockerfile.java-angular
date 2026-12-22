@@ -68,7 +68,11 @@ RUN bash /usr/local/share/claude-env/install/install-jdtls.sh "${JDTLS_VERSION}"
 # and would shadow an image-side copy.
 RUN bash /usr/local/share/claude-env/install/install-lombok.sh "${LOMBOK_VERSION}" "${LOMBOK_SHA256}"
 
-RUN chown -R codeuser:codeuser /opt/jdtls /opt/lombok
+# Root-owned and world-readable keeps a UID remap cheap. Root-owning must run
+# in the last build stage touching these trees: a later chown would undo it.
+# JDT-LS writes its
+# configuration under $SERENA_HOME, not here.
+RUN chmod -R a+rX /opt/jdtls /opt/lombok
 
 # Node 24 LTS is variant-local at /opt/node and shadows the base image's apt
 # Node 22.x via PATH (apt nodejs/npm stay installed but unreferenced).
@@ -94,7 +98,7 @@ RUN bash /usr/local/share/claude-env/install/install-node.sh "${NODE_VERSION}"
 # prepending /opt/node/bin here shadows only the apt nodejs/npm package.
 ENV PATH="/opt/node/bin:${PATH}"
 
-# /opt/node stays root-owned (unlike /opt/jdtls) -- codeuser only reads and
+# /opt/node stays root-owned, like /opt/jdtls and /opt/lombok -- codeuser only reads and
 # executes it. Runtime global installs must use the absolute path
 # `sudo /opt/node/bin/npm install -g`: the codeuser sudoers entry carries no
 # secure_path override, so sudo applies Ubuntu's default secure_path, which
@@ -119,11 +123,13 @@ RUN npm install -g @angular/cli@${ANGULAR_CLI_VERSION} && ng version
 # java-angular shares the java template: its only Java-specific keys are the
 # JDT-LS paths, and the Angular LS is SolidLSP-managed with no config entry.
 COPY resources/config/serena_config.java.yml /usr/local/share/claude-env/serena_config.yml
-RUN chown codeuser:codeuser /usr/local/share/claude-env/serena_config.yml
 
 # Tool sheet: concatenated with base.md and verified by check-tools.sh.
-COPY --chown=codeuser:codeuser resources/tools/java-angular.md /usr/local/share/claude-env/tools/java-angular.md
-COPY --chown=codeuser:codeuser resources/tools/java-angular-notes.md /usr/local/share/claude-env/tools/java-angular-notes.md
+# Plain COPY, no --chown: the staged sheets stay root-owned, so a
+# UID remap at launch does not copy them. The directory itself stays
+# codeuser-owned for the last RUN, which writes claude-env.md into it.
+COPY resources/tools/java-angular.md /usr/local/share/claude-env/tools/java-angular.md
+COPY resources/tools/java-angular-notes.md /usr/local/share/claude-env/tools/java-angular-notes.md
 
 USER codeuser
 

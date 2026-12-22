@@ -41,21 +41,23 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
 # Capture nodes are root:video (V4L2) and root:audio (ALSA) with mode 660, on
-# the host and when kmod-nodes recreates them. On the USER_UID=1000 branch of
-# Dockerfile.base codeuser inherits both groups from the renamed ubuntu user;
-# on the other branch useradd grants none, so this line is load-bearing there.
+# the host and when kmod-nodes recreates them. Dockerfile.base grants video and
+# audio as supplementary groups on its single user-creation path; this line is
+# an idempotent statement of the variant's needs.
 RUN usermod -aG video,audio codeuser
 
 COPY resources/config/serena_config.cpp.yml /usr/local/share/claude-env/serena_config.yml
-RUN chown codeuser:codeuser /usr/local/share/claude-env/serena_config.yml
 
 COPY resources/snippets/c-kmod/kmod-nodes.sh /usr/local/bin/kmod-nodes
 COPY resources/snippets/c-kmod/kmod-compdb.sh /usr/local/bin/kmod-compdb
 RUN chmod +x /usr/local/bin/kmod-nodes /usr/local/bin/kmod-compdb
 
 # Tool sheet + notes: concatenated with base.md and verified by check-tools.sh.
-COPY --chown=codeuser:codeuser resources/tools/c-kmod.md /usr/local/share/claude-env/tools/c-kmod.md
-COPY --chown=codeuser:codeuser resources/tools/c-kmod-notes.md /usr/local/share/claude-env/tools/c-kmod-notes.md
+# Plain COPY, no --chown: the staged sheets stay root-owned, so a
+# UID remap at launch does not copy them. The directory itself stays
+# codeuser-owned for the last RUN, which writes claude-env.md into it.
+COPY resources/tools/c-kmod.md /usr/local/share/claude-env/tools/c-kmod.md
+COPY resources/tools/c-kmod-notes.md /usr/local/share/claude-env/tools/c-kmod-notes.md
 
 USER codeuser
 

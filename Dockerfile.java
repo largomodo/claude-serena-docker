@@ -59,13 +59,19 @@ RUN bash /usr/local/share/claude-env/install/install-jdtls.sh "${JDTLS_VERSION}"
 # Upstream mode globs the equinox launcher jar and uses config_linux under jdtls_path.
 RUN bash /usr/local/share/claude-env/install/install-lombok.sh "${LOMBOK_VERSION}" "${LOMBOK_SHA256}"
 
-RUN chown -R codeuser:codeuser /opt/jdtls /opt/lombok
+# Root-owned and world-readable keeps a UID remap cheap. Root-owning must run
+# in the last build stage touching these trees: a later chown would undo it.
+# JDT-LS writes its
+# configuration under $SERENA_HOME, not here.
+RUN chmod -R a+rX /opt/jdtls /opt/lombok
 
 COPY resources/config/serena_config.java.yml /usr/local/share/claude-env/serena_config.yml
-RUN chown codeuser:codeuser /usr/local/share/claude-env/serena_config.yml
 
 # Tool sheet: concatenated with base.md and verified by check-tools.sh.
-COPY --chown=codeuser:codeuser resources/tools/java.md /usr/local/share/claude-env/tools/java.md
+# Plain COPY, no --chown: the staged sheets stay root-owned, so a
+# UID remap at launch does not copy them. The directory itself stays
+# codeuser-owned for the last RUN, which writes claude-env.md into it.
+COPY resources/tools/java.md /usr/local/share/claude-env/tools/java.md
 
 USER codeuser
 

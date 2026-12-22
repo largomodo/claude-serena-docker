@@ -1,4 +1,5 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Needs bash and python3 only; no Docker daemon.
 # Tests for the container half of the codex harness: codex_toml_string,
 # codex_write_provider (requirements file and system config.toml), the two
 # provider files, and harness_provision (tool sheet, one-time config.toml seed,

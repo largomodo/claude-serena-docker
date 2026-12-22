@@ -14,10 +14,12 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
 COPY resources/config/serena_config.cpp.yml /usr/local/share/claude-env/serena_config.yml
-RUN chown codeuser:codeuser /usr/local/share/claude-env/serena_config.yml
 
 # Tool sheet: concatenated with base.md and verified by check-tools.sh.
-COPY --chown=codeuser:codeuser resources/tools/c.md /usr/local/share/claude-env/tools/c.md
+# Plain COPY, no --chown: the staged sheets stay root-owned, so a
+# UID remap at launch does not copy them. The directory itself stays
+# codeuser-owned for the last RUN, which writes claude-env.md into it.
+COPY resources/tools/c.md /usr/local/share/claude-env/tools/c.md
 
 USER codeuser
 

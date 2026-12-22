@@ -53,6 +53,13 @@ Rules:
 - `PROVIDER_ARGS` may deliberately pass an empty credential (`-e ANTHROPIC_API_KEY=`); this is the documented exception to the rule that the container never sees a set-but-empty credential.
 - Every harness Dockerfile sets `LABEL claude-env.provider-api=1`; `launch.sh` holds the same number in `PROVIDER_API` and reads the label with `docker image inspect`. A different value is an error with the rebuild command; a missing label is an error unless the provider is the harness default. The image `ENV CLAUDE_ENV_DEFAULT_PROVIDER` equals what `harness_host_default_provider` prints, and a harness without a default sets neither. `codex_toml_string` (codex `container.sh`) refuses a double quote, a backslash or a newline in any value written into TOML.
 
+## Image ownership and root mode
+
+- `/usr/local/share/claude-env/root-mode.env` is optional: `NAME=VALUE` lines (blank and `#` lines ignored) that `claude-env-entrypoint` exports in root mode only, that is on a rootless daemon where the session runs as container root. claude ships `IS_SANDBOX=1` because Claude Code refuses `--dangerously-skip-permissions` as root without it. A rootless daemon implies root mode because host-owned bind mounts appear as 0:0 there and `codeuser` could not write them. The other harnesses ship none.
+- Files a harness Dockerfile stages into `/usr/local/share/claude-env` are root-owned and world-readable (plain `COPY`, no `--chown`); the directory itself stays codeuser-owned because every variant's last RUN writes `claude-env.md` there.
+- Trees written at runtime stay codeuser-owned (`/etc/codex`, `/etc/opencode`, home with `~/.cache`, `~/.local`, `~/.config`). A harness's large read-only install tree is root-owned in its own Dockerfile (claude: `~/.local/share/claude`) so the entrypoint's UID remap, which re-owns every file the old UID owns outside the mounts, stays cheap. Root-owning runs in the last stage that touches the tree: a later recursive chown undoes it.
+- A harness whose binary stays read-only at runtime sets its updater off (claude: `DISABLE_AUTOUPDATER=1`), since root ownership would otherwise make an in-place update fail.
+
 ## Rules
 
 - Under `set -e` in the callers, a conditional is `if/then/fi`, never a trailing `[ ... ] && ...` (a false test would abort the shell).

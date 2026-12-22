@@ -42,7 +42,8 @@ frida-server, pip frida and REA's npm frida are all 17.23.2. Then
 
 **mitmproxy.** `adb reverse tcp:8080 tcp:8080`, then
 `mitmdump -p 8080 -w flows.mitm`, device proxy 127.0.0.1:8080. launch.sh
-publishes 8080 on host 127.0.0.1 only, so a device Wi-Fi proxy pointing at
+publishes 8080 on host 127.0.0.1 only and never moves it (adb reverse pairs
+it; a busy host 8080 refuses the launch), so a device Wi-Fi proxy pointing at
 the host's LAN IP does not work; use adb reverse. Apps targeting API 24+
 ignore user CA certificates unless the device is rooted or the app is
 patched (network_security_config). REA's capture tools read the flows via

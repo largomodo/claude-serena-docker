@@ -6,6 +6,8 @@ FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 
+# The builder IDs: build.sh passes the caller's UID and GID (1000 for a root
+# builder), so the image user needs no remap for its builder.
 ARG USER_UID=1000
 ARG USER_GID=1000
 
@@ -68,20 +70,44 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
 # Passwordless sudo for on-demand tool installs; acceptable for single-user local dev containers only.
-RUN echo "codeuser ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/codeuser && \
+# !use_pty: claude-env-entrypoint hops through sudo to remap codeuser's UID, and
+# sudo would otherwise allocate its own pty; the container's original pty stays
+# owned by the old UID, so the session would keep a terminal it cannot use. With
+# the default off, sudo hands the original pty through and the entrypoint
+# re-owns the tty behind fds 0-2.
+RUN printf '%s\n' "codeuser ALL=(ALL) NOPASSWD:ALL" "Defaults:codeuser !use_pty" > /etc/sudoers.d/codeuser && \
     chmod 0440 /etc/sudoers.d/codeuser
+
+# The container is not a multi-user boundary, so git trusts every directory
+# (root mode, where the mounted ~/.claude clone and /workspace belong to another
+# UID than the process; a macOS bind mount whose owner virtiofs changes between
+# calls; nested repositories; the ~/.claude clone's `git pull`). Without it git
+# refuses with "dubious ownership".
+RUN git config --system --add safe.directory '*'
 
 RUN ln -sf /usr/bin/python3 /usr/bin/python
 
-# Create non-root user with matching UID/GID
-RUN if [ "${USER_UID}" = "1000" ]; then \
-        groupmod -n codeuser -g ${USER_GID} ubuntu && \
-        usermod -d /home/codeuser -l codeuser -u ${USER_UID} -g codeuser ubuntu && \
-        mv /home/ubuntu /home/codeuser; \
-    else \
-        groupadd -g ${USER_GID} codeuser && \
-        useradd -m -d /home/codeuser -u ${USER_UID} -g ${USER_GID} -s /bin/bash codeuser; \
-    fi
+# One user-creation path for every builder. The stock ubuntu user and group are
+# deleted because they hold 1000/1000 and would block a UID-1000 user from
+# remapping onto an image another user built. The primary group is given by
+# number: macOS builders have GID 20 (taken by dialout here), and 100 and 1000
+# are taken as well; where the builder GID is taken the existing group is the
+# primary one and the group named codeuser gets a free GID (nothing in the repo
+# compares groups by name). A builder UID that belongs to another account in the
+# base image fails the build. A UID-1000 builder loses the stock cdrom, floppy,
+# sudo and dip groups; nothing uses them. The supplementary groups give serial,
+# USB and sound access without per-variant usermod (the variants' own usermod -aG
+# lines are idempotent statements of what each needs).
+RUN set -e; \
+    if getent passwd ubuntu >/dev/null; then userdel -r ubuntu; fi; \
+    if getent group ubuntu >/dev/null; then groupdel ubuntu; fi; \
+    owner=$(getent passwd ${USER_UID} | cut -d: -f1); \
+    if [ -n "$owner" ]; then \
+        echo "Error: builder UID ${USER_UID} belongs to $owner in ubuntu:26.04; build as another user" >&2; \
+        exit 1; \
+    fi; \
+    if getent group ${USER_GID} >/dev/null; then groupadd codeuser; else groupadd -g ${USER_GID} codeuser; fi; \
+    useradd -m -d /home/codeuser -u ${USER_UID} -g ${USER_GID} -G dialout,plugdev,video,audio,adm -s /bin/bash codeuser
 
 # UV_INSTALL_DIR=/usr/local/bin makes uv available to both root and codeuser without PATH gymnastics.
 RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
@@ -127,6 +153,16 @@ RUN uv venv && \
 
 USER root
 
+# Root-owned and world-readable, bytecode precompiled, and the uv cache dropped:
+# a remap re-owns every file the old UID owns, and the Serena venv with its
+# uv cache otherwise made up several hundred MB of copy-up (about 460 MB in the
+# claude image, measured). Nothing writes into the clone or the venv at runtime
+# (Serena's state lives under SERENA_HOME), so root ownership costs nothing.
+RUN /home/codeuser/serena/.venv/bin/python -m compileall -q /home/codeuser/serena && \
+    chown -R root:root /home/codeuser/serena && \
+    chmod -R a+rX /home/codeuser/serena && \
+    rm -rf /home/codeuser/.cache/uv
+
 RUN mkdir -p /usr/local/share/claude-env
 
 # Serena config is staged here; each variant Dockerfile COPYs its own variant-specific config at build time.
@@ -134,11 +170,19 @@ RUN mkdir -p /usr/local/share/claude-env
 # mcp-reregister are shared by init-workspace.sh and the harness hooks, so they
 # live in the common image; the harness hook file (harness.sh) is staged by
 # each harness Dockerfile.
-COPY --chown=codeuser:codeuser resources/scripts/variant.sh /usr/local/share/claude-env/variant.sh
+COPY resources/scripts/variant.sh /usr/local/share/claude-env/variant.sh
 COPY resources/scripts/mcp-reregister.sh /usr/local/bin/mcp-reregister
 RUN chmod +x /usr/local/bin/mcp-reregister
 
-RUN chown -R codeuser:codeuser /usr/local/share/claude-env
+# The directory itself stays codeuser-owned because every variant's last RUN
+# writes claude-env.md into it as codeuser; the files inside are root-owned so a
+# remap does not copy them.
+RUN chown codeuser:codeuser /usr/local/share/claude-env
+
+# The runtime entrypoint: decides between running unchanged, remapping codeuser
+# to the host user's UID/GID, and root mode on a rootless daemon.
+COPY resources/scripts/entrypoint.sh /usr/local/bin/claude-env-entrypoint
+RUN chmod 0755 /usr/local/bin/claude-env-entrypoint
 
 # trafilatura-ua.sh is only COPYed here: each harness Dockerfile runs it as its
 # last step. The step re-runs on every build (build.sh passes the epoch as the
@@ -151,8 +195,8 @@ COPY resources/scripts/trafilatura-ua.sh /usr/local/bin/trafilatura-ua.sh
 COPY resources/scripts/check-tools.sh /usr/local/bin/check-tools.sh
 RUN chmod +x /usr/local/bin/check-tools.sh
 # base.md is the toolchain index imported into every agent session; the
-# tools/ subdirectory under the codeuser-owned staging dir is created here.
-COPY --chown=codeuser:codeuser resources/tools/base.md /usr/local/share/claude-env/tools/base.md
+# tools/ subdirectory under the staging dir is created here, root-owned.
+COPY resources/tools/base.md /usr/local/share/claude-env/tools/base.md
 # web-fetch.sh is the one-call front end the web-fetch skill uses: live fetch,
 # curl with the same Chrome UA, then the newest Internet Archive snapshot, with
 # a status line naming the stage that succeeded and the snapshot date.
@@ -183,8 +227,11 @@ ENV PYTHONUNBUFFERED=1
 # check-tools.sh counts sheet tokens with tiktoken (Serena's venv), which
 # downloads the cl100k_base encoding on first use. Baking it here keeps the
 # variant builds and the runtime diagnostic from needing that download.
+# Run as root so the cache stays root-owned and out of a remap's copy.
+USER root
 RUN TIKTOKEN_CACHE_DIR=/usr/local/share/claude-env/tiktoken \
     python3 -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+USER codeuser
 
 # The sheet is delivered to every agent session by the harness hook;
 # this check fails the build when the sheet and the image disagree, or when
@@ -193,4 +240,12 @@ RUN TIKTOKEN_CACHE_DIR=/usr/local/share/claude-env/tiktoken \
 # check runs as the runtime user and sees SERENA_HOME.
 RUN check-tools.sh /usr/local/share/claude-env/tools/base.md
 
-ENTRYPOINT ["/home/codeuser/init-workspace.sh"]
+# launch.sh refuses an image without this label on a rootless daemon and on
+# macOS: an image built before the runtime remap only works for UID 1000 on a
+# rootful daemon.
+LABEL claude-env.entrypoint=1
+
+# The image USER stays codeuser; claude-env-entrypoint hops through sudo when it
+# must remap or enter root mode. The argument is the real entrypoint, which
+# image-dev and java-docker replace with start-dockerd.sh.
+ENTRYPOINT ["claude-env-entrypoint", "/home/codeuser/init-workspace.sh"]

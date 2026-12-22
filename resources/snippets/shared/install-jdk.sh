@@ -2,6 +2,9 @@
 # Temurin JDK install shared by Dockerfile.java, java-docker, java-angular
 # (versions from the x-java-toolchain anchor in docker-compose.yml) and by
 # x86, snes, 68k, kicad and android (JDK 25 ARG defaults in each Dockerfile).
+# The architecture comes from dpkg: amd64 maps to Temurin's x64 and arm64 to
+# aarch64 (java, java-docker and java-angular build on Apple Silicon); x86,
+# snes, 68k, kicad and android are amd64-only callers (Ghidra and device tools).
 # The script owns the procedure; each caller owns its pins and passes them as
 # arguments.
 # Variants that run REA need the full JDK: REA compiles its Ghidra bridge
@@ -26,8 +29,22 @@ ADOPTIUM_VERSION="$2"
 ADOPTIUM_BUILD="$3"
 TARGET_DIR=/opt/java/openjdk
 
+# The checksum comes from the per-asset sidecar below, so no digest is pinned
+# per architecture.
+# dpkg names the architecture the image is built for, which is what the
+# download has to match; uname would report the build host's.
+DPKG_ARCH=$(dpkg --print-architecture)
+case "${DPKG_ARCH}" in
+    amd64) JDK_ARCH=x64 ;;
+    arm64) JDK_ARCH=aarch64 ;;
+    *)
+        echo "Error: no Temurin build mapped for architecture ${DPKG_ARCH}" >&2
+        exit 2
+        ;;
+esac
+
 JDK_BASE_URL="https://github.com/adoptium/temurin${JAVA_LANG_VERSION}-binaries/releases/download/jdk-${ADOPTIUM_VERSION}%2B${ADOPTIUM_BUILD}"
-JDK_ASSET="OpenJDK${JAVA_LANG_VERSION}U-jdk_x64_linux_hotspot_${ADOPTIUM_VERSION}_${ADOPTIUM_BUILD}.tar.gz"
+JDK_ASSET="OpenJDK${JAVA_LANG_VERSION}U-jdk_${JDK_ARCH}_linux_hotspot_${ADOPTIUM_VERSION}_${ADOPTIUM_BUILD}.tar.gz"
 JDK_URL="${JDK_BASE_URL}/${JDK_ASSET}"
 JDK_CHECKSUM_URL="${JDK_URL}.sha256.txt"
 

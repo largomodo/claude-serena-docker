@@ -1,7 +1,7 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Tests for the container half of the opencode harness: the system-file merge
 # helper, harness_provision, harness_mcp_register and the gateway and
-# openrouter provider steps. Needs only bash and jq (a fake opencode stands in
+# openrouter provider steps. Needs only bash and jq, no Docker daemon (a fake opencode stands in
 # for the binary). Usage: tests/opencode-container-providers.sh
 # shellcheck disable=SC2034,SC2016 # provider variables are read by the sourced files; bash -c bodies are single-quoted on purpose
 

@@ -63,7 +63,9 @@ RUN bash /usr/local/share/claude-env/install/install-jdtls.sh "${JDTLS_VERSION}"
 # and would shadow an image-side copy.
 RUN bash /usr/local/share/claude-env/install/install-lombok.sh "${LOMBOK_VERSION}" "${LOMBOK_SHA256}"
 
-RUN chown -R codeuser:codeuser /opt/jdtls /opt/lombok
+# Root-owned and world-readable keeps a UID remap cheap; JDT-LS copies its
+# configuration to $SERENA_HOME, so it never writes here.
+RUN chmod -R a+rX /opt/jdtls /opt/lombok
 
 # Rootless Docker Engine -- verbatim from Dockerfile.image-dev
 RUN apt-get update && \
@@ -82,16 +84,18 @@ RUN curl -fsSL https://get.docker.com | sh && \
 RUN echo "codeuser:100000:65536" >> /etc/subuid && \
     echo "codeuser:100000:65536" >> /etc/subgid && \
     mkdir -p /home/codeuser/.local/share/docker && \
-    chown -R codeuser:codeuser /home/codeuser/.local
+    chown codeuser:codeuser /home/codeuser/.local /home/codeuser/.local/share /home/codeuser/.local/share/docker
 
 # Java LSP is the point of this variant, not image-dev's language-agnostic
 # auto config, so serena_config.java.yml is used instead of serena_config.auto.yml.
 COPY resources/config/serena_config.java.yml /usr/local/share/claude-env/serena_config.yml
-RUN chown codeuser:codeuser /usr/local/share/claude-env/serena_config.yml
 
 # Tool sheet: concatenated with base.md and verified by check-tools.sh.
-COPY --chown=codeuser:codeuser resources/tools/java-docker.md /usr/local/share/claude-env/tools/java-docker.md
-COPY --chown=codeuser:codeuser resources/tools/java-docker-notes.md /usr/local/share/claude-env/tools/java-docker-notes.md
+# Plain COPY, no --chown: the staged sheets stay root-owned, so a
+# UID remap at launch does not copy them. The directory itself stays
+# codeuser-owned for the last RUN, which writes claude-env.md into it.
+COPY resources/tools/java-docker.md /usr/local/share/claude-env/tools/java-docker.md
+COPY resources/tools/java-docker-notes.md /usr/local/share/claude-env/tools/java-docker-notes.md
 
 COPY resources/scripts/start-dockerd.sh /home/codeuser/start-dockerd.sh
 RUN chmod +x /home/codeuser/start-dockerd.sh
@@ -99,9 +103,11 @@ RUN chmod +x /home/codeuser/start-dockerd.sh
 USER codeuser
 
 ENV VARIANT=java-docker
-# Fixed at runtime by start-dockerd.sh for UIDs other than 1000; kept as a docker-exec convenience default.
-ENV DOCKER_HOST=unix:///run/user/1000/docker.sock
-ENV XDG_RUNTIME_DIR=/run/user/1000
+# /run/claude-env is UID-independent: start-dockerd.sh creates it for the running
+# user after claude-env-entrypoint's remap, so docker exec and the HEALTHCHECK
+# find the socket whatever the UID.
+ENV DOCKER_HOST=unix:///run/claude-env/docker.sock
+ENV XDG_RUNTIME_DIR=/run/claude-env
 
 # DOCKER_HOST and XDG_RUNTIME_DIR must precede this RUN so the check sees
 # them. Must stay the last RUN, after USER codeuser and after every ENV
@@ -110,7 +116,7 @@ ENV XDG_RUNTIME_DIR=/run/user/1000
 RUN cat /usr/local/share/claude-env/tools/base.md /usr/local/share/claude-env/tools/java-docker.md > /usr/local/share/claude-env/claude-env.md && \
     check-tools.sh /usr/local/share/claude-env/claude-env.md
 
-ENTRYPOINT ["/home/codeuser/start-dockerd.sh"]
+ENTRYPOINT ["claude-env-entrypoint", "/home/codeuser/start-dockerd.sh"]
 
 # No Testcontainers-specific env vars (TESTCONTAINERS_RYUK_DISABLED, socket
 # overrides, testcontainers.properties): Testcontainers >=1.15 auto-detects

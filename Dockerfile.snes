@@ -120,11 +120,13 @@ RUN chmod +x /usr/local/bin/dis16 /usr/local/bin/r216 /usr/local/bin/dump16 /usr
 # Binary-analysis variants create no Serena project (init-workspace.sh exits
 # early), so the auto template is sufficient.
 COPY resources/config/serena_config.auto.yml /usr/local/share/claude-env/serena_config.yml
-RUN chown codeuser:codeuser /usr/local/share/claude-env/serena_config.yml
 
 # Tool sheet + notes: concatenated with base.md and verified by check-tools.sh.
-COPY --chown=codeuser:codeuser resources/tools/snes.md /usr/local/share/claude-env/tools/snes.md
-COPY --chown=codeuser:codeuser resources/tools/snes-notes.md /usr/local/share/claude-env/tools/snes-notes.md
+# Plain COPY, no --chown: the staged sheets stay root-owned, so a
+# UID remap at launch does not copy them. The directory itself stays
+# codeuser-owned for the last RUN, which writes claude-env.md into it.
+COPY resources/tools/snes.md /usr/local/share/claude-env/tools/snes.md
+COPY resources/tools/snes-notes.md /usr/local/share/claude-env/tools/snes-notes.md
 
 USER codeuser
 
