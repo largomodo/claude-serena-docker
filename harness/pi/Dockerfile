@@ -23,11 +23,21 @@ RUN npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSIO
 COPY --chown=codeuser:codeuser harness/pi/container.sh /usr/local/share/claude-env/harness.sh
 COPY --chown=codeuser:codeuser harness/pi/serena-context.yml /usr/local/share/claude-env/harness-serena-context.yml
 
+# One file per model provider; init-workspace.sh sources the one named by
+# CLAUDE_ENV_PROVIDER.
+COPY --chown=codeuser:codeuser harness/pi/providers/ /usr/local/share/claude-env/providers/
+
+# Contract version between launch.sh and the provider files in this image;
+# launch.sh refuses an image whose value differs from its PROVIDER_API.
+LABEL claude-env.provider-api=1
+
 # HARNESS names the harness (image prefix, state folder .<HARNESS>project);
 # HARNESS_CMD is the binary variant HEALTHCHECKs run with --version.
-# PI_OFFLINE stays unset: it would also stop the model-catalogue refresh that
-# OpenRouter use depends on.
-ENV HARNESS=pi HARNESS_CMD=pi PI_SKIP_VERSION_CHECK=1
+# PI_OFFLINE is unset in the image and set per launch by the gateway provider:
+# openrouter needs the model-catalogue refresh that PI_OFFLINE would stop.
+# CLAUDE_ENV_DEFAULT_PROVIDER serves containers started without launch.sh and
+# equals harness_host_default_provider in host.sh.
+ENV HARNESS=pi HARNESS_CMD=pi PI_SKIP_VERSION_CHECK=1 CLAUDE_ENV_DEFAULT_PROVIDER=openrouter
 
 # The version check runs before the cleanup because a first run may create
 # ~/.pi; the image must not ship it (the launch mount supplies it).

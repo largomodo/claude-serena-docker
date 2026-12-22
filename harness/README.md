@@ -26,16 +26,39 @@ Sourced by `launch.sh` before `.env` is read, so it defines functions only: `PER
 
 | Hook | Contract |
 | --- | --- |
-| `harness_host_forward_names` | Prints variable names, one per line. `launch.sh` snapshots non-empty shell values, sources `.env`, restores the snapshots (shell wins over `.env`), then forwards each non-empty variable with `-e NAME` so values never appear on the command line |
+| `harness_host_default_provider` | Prints the provider used when `--provider` is absent. Optional: a harness without it requires `--provider` |
 | `harness_host_prepare` | Pre-creates the state-folder directories the mounts need, so Docker does not create them root-owned; may warn |
 | `harness_host_args` | Appends mounts and `-e` pairs to `HARNESS_ARGS` |
+
+## Providers
+
+`harness/<harness>/providers/<provider>.sh` holds one model provider for one harness; the name matches `^[a-z0-9][a-z0-9-]*$`. The file defines functions only. `launch.sh` sources it on the host and `init-workspace.sh` in the container (copied to `/usr/local/share/claude-env/providers/`). Both callers `unset -f` the three function names before sourcing and test `declare -F` before calling.
+
+| Function | Where | Contract |
+| --- | --- | --- |
+| `provider_host_source_names` | host, before `.env` | Only echoes variable names, one per line; `launch.sh` snapshots their non-empty shell values, sources `.env` and restores the snapshots (shell wins over `.env`) |
+| `provider_host_setup` | host, after `.env`, before anything is created | Read-only. Validates, assigns every forwarded variable, appends names to `FORWARD_NAMES` and non-secret `-e K=V` pairs to `PROVIDER_ARGS`; a non-zero return stops the launch |
+| `provider_container_provision` | container | Drops other providers' image-owned state first (a helper in the harness's `container.sh`), then writes the provider's configuration. A plain statement under `set -e`, so a failure is fatal |
+
+Helpers `launch.sh` provides to `provider_host_setup`: `provider_require_vars` (refuses naming each missing or empty variable, never a value) and `provider_check_root_url` (checks the root URL has no trailing slash or `/v1` without printing it).
+
+A harness without `harness_host_default_provider` requires `--provider`, and its image sets no `CLAUDE_ENV_DEFAULT_PROVIDER`; a container started without `CLAUDE_ENV_PROVIDER` then exits 1 in `init-workspace.sh` instead of picking a provider.
+
+Rules:
+
+- A forwarded name is either a source name or a name `provider_host_setup` assigned itself. Derived names are assigned unconditionally (an unset role becomes the empty string, which the forward loop skips), so a host-exported derived name is never forwarded by accident.
+- List variables are comma-separated and split with `IFS=, read -ra`, never by unquoted expansion: `.env` is sourced by bash and model IDs may contain glob characters such as `[1m]`.
+- Host checks use plain `grep` and refuse before `docker run`; checks that need `jq` run in the container. Host warnings are `echo "Warning: ..." >&2`; container warnings use `warn()`.
+- Conditionals are `if/then/fi` and helpers return non-zero explicitly on failure.
+- `PROVIDER_ARGS` may deliberately pass an empty credential (`-e ANTHROPIC_API_KEY=`); this is the documented exception to the rule that the container never sees a set-but-empty credential.
+- Every harness Dockerfile sets `LABEL claude-env.provider-api=1`; `launch.sh` holds the same number in `PROVIDER_API` and reads the label with `docker image inspect`. A different value is an error with the rebuild command; a missing label is an error unless the provider is the harness default. The image `ENV CLAUDE_ENV_DEFAULT_PROVIDER` equals what `harness_host_default_provider` prints, and a harness without a default sets neither. `codex_toml_string` (codex `container.sh`) refuses a double quote, a backslash or a newline in any value written into TOML.
 
 ## Rules
 
 - Under `set -e` in the callers, a conditional is `if/then/fi`, never a trailing `[ ... ] && ...` (a false test would abort the shell).
 - The `$HARNESS_CMD --version` build step runs before the cleanup of any state it creates, and the image ships none of that state: the launch mounts supply it.
 - The `trafilatura-ua.sh` step is last in the Dockerfile. Its `TRAFILATURA_UA_REFRESH` cache-buster forces the layer to re-run on every build; anything after it would re-run too.
-- `launch.sh` re-derives `HARNESS` from the command line after sourcing `.env`; a `HARNESS` line in `.env` cannot change the launch.
+- `launch.sh` re-derives `HARNESS` and `PROVIDER` from the command line after sourcing `.env`; a `HARNESS` or `PROVIDER` line in `.env` cannot change the launch.
 - Sheets, notes and variant Dockerfiles are harness-neutral; they use `$HARNESS_CMD`, `mcp-reregister` and `.${HARNESS}project`, so a new harness needs no change there.
 
 ## Adding a harness

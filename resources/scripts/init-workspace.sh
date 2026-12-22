@@ -5,15 +5,19 @@ set -e
 #   Fatal (exit 1): a missing harness definition (HARNESS or harness.sh), a
 #   missing variant.sh, the files the image must deliver (serena_config.yml
 #   template, and whatever harness_provision declares fatal: the tool sheet,
-#   the first config clone), and a failed placeholder substitution in the
-#   Serena template. A shell without them misrepresents the image.
+#   the first config clone), a failed placeholder substitution in the
+#   Serena template, and the provider step (no resolvable provider, a missing
+#   provider file, a failing provider_container_provision, a failed marker
+#   write). A shell without them misrepresents the image; the provider decides
+#   where the session's content goes, and a shell after a failed provider write
+#   could reach a model through another persisted credential.
 #   Warn (warn(), shell still starts): Serena project creation and indexing,
 #   MCP registration and skill installation, the adb relay (start_adb_relay),
 #   and the rmdir of the empty .serena directory.
 # The expected-non-event `rmdir .serena` uses --ignore-fail-on-non-empty
 # rather than a tolerance operator, so a real rmdir error still reaches
 # warn(). The one `|| true` for "no registration yet" lives in the claude
-# harness hook.
+# and codex harness hooks.
 
 TEMPLATE_DIR="/usr/local/share/claude-env"
 
@@ -50,6 +54,34 @@ fi
 # 2a. Harness config and tool sheet. A plain call, not a subshell or pipe: the
 # hook may exit 1 on a fatal provisioning failure and may arm an EXIT trap.
 harness_provision
+
+# 2a'. Model provider. CLAUDE_ENV_PROVIDER comes from launch.sh; the image's
+# CLAUDE_ENV_DEFAULT_PROVIDER serves a container started without it (claude
+# and pi images only), so a codex container never starts unrouted. A
+# plain call to provider_container_provision, like harness_provision, so a
+# failing command ends the launch.
+provider="${CLAUDE_ENV_PROVIDER:-${CLAUDE_ENV_DEFAULT_PROVIDER:-}}"
+if [ -z "$provider" ]; then
+    echo "  Error: no model provider selected; start this image with ./launch.sh --harness $HARNESS --provider <name> <variant> <dir>"
+    exit 1
+fi
+if ! [[ "$provider" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+    echo "  Error: invalid model provider name in CLAUDE_ENV_PROVIDER"
+    exit 1
+fi
+if [ ! -f "$TEMPLATE_DIR/providers/$provider.sh" ]; then
+    echo "  Error: provider '$provider' is not in this image; rebuild with ./build.sh --harness $HARNESS <tag> $VARIANT"
+    exit 1
+fi
+unset -f provider_host_source_names provider_host_setup provider_container_provision
+# shellcheck source=/dev/null
+source "$TEMPLATE_DIR/providers/$provider.sh"
+if declare -F provider_container_provision >/dev/null; then
+    provider_container_provision
+fi
+printf '%s\n' "$provider" > "$PERSIST_DIR/.claude-env-provider"
+export CLAUDE_ENV_PROVIDER="$provider"
+echo "Model provider: $provider"
 
 # 2b. Serena Config (Template-based)
 # ~/.serena persists across image rebuilds, so the template is copied on
@@ -213,6 +245,7 @@ if [ ${#BINARY_EXTENSIONS[@]} -gt 0 ]; then
     install_variant_skills
 
     echo "=== Workspace Ready ==="
+    echo "Provider: $CLAUDE_ENV_PROVIDER"
     echo ""
     echo "Start an interactive session with:"
     echo "  $(harness_start_hint)"
@@ -286,6 +319,7 @@ else
 fi
 
 echo "=== Workspace Ready ==="
+echo "Provider: $CLAUDE_ENV_PROVIDER"
 echo ""
 echo "Serena is registered automatically. To re-register manually, run:"
 echo "  mcp-reregister"

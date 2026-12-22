@@ -25,9 +25,19 @@ COPY --chown=codeuser:codeuser harness/claude/.bash_aliases /home/codeuser/.bash
 # harness.sh is the hook file init-workspace.sh and mcp-reregister source.
 COPY --chown=codeuser:codeuser harness/claude/container.sh /usr/local/share/claude-env/harness.sh
 
+# One file per model provider; init-workspace.sh sources the one named by
+# CLAUDE_ENV_PROVIDER.
+COPY --chown=codeuser:codeuser harness/claude/providers/ /usr/local/share/claude-env/providers/
+
+# Contract version between launch.sh and the provider files in this image;
+# launch.sh refuses an image whose value differs from its PROVIDER_API.
+LABEL claude-env.provider-api=1
+
 # HARNESS names the harness (image prefix, state folder .<HARNESS>project);
 # HARNESS_CMD is the binary variant HEALTHCHECKs run with --version.
-ENV HARNESS=claude HARNESS_CMD=claude
+# CLAUDE_ENV_DEFAULT_PROVIDER serves containers started without launch.sh and
+# equals harness_host_default_provider in host.sh.
+ENV HARNESS=claude HARNESS_CMD=claude CLAUDE_ENV_DEFAULT_PROVIDER=anthropic
 
 # The version check runs before the cleanup because a first run may create
 # ~/.claude; the image must ship neither it nor ~/.claude.json, which the

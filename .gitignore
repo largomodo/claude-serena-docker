@@ -1,6 +1,7 @@
 # Persisted container state per harness (.<harness>project/) -- auth tokens, Maven cache, harness config (documented in CLAUDE.md)
 .claudeproject/
 .piproject/
+.codexproject/
 
 # Ghidra project files created by the snes variant via GHIDRA_PROJECTS_DIR bind mount
 .ghidra-projects/
@@ -9,7 +10,7 @@
 .serena
 .claude
 
-# OAuth token and build-arg overrides (e.g. GOWIN_EDA_URL).
+# Credentials and build-arg overrides (e.g. GOWIN_EDA_URL); template: .env.example
 .env
 # Nested checkout of largomodo/claude-config (own git repo); never commit as a gitlink
 claude-config/

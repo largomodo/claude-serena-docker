@@ -1,11 +1,14 @@
 #!/bin/bash
 # Container launch script for all claude-env variants.
-# Usage: ./launch.sh [--harness <name>] [--raw-io] [--kmod] [--pci-device <bdf>] [--usb-disk <vid:pid>] <variant> <host_path> [image_tag]
+# Usage: ./launch.sh [--harness <name>] [--provider <name>] [--raw-io] [--kmod] [--pci-device <bdf>] [--usb-disk <vid:pid>] <variant> <host_path> [image_tag]
 #   variant:   java | c | c-pico | c-kmod | x86 | snes | 68k | image-dev | java-docker | java-angular | gowin | kicad | arduino | android | fnirsi1013d
 #   host_path: host directory mounted to /workspace in the container
 #   image_tag: image tag (default: latest)
 #   --harness <name>: agent harness (default: claude); selects the image family <name>-env-<variant> and the
 #              state folder .<name>project; command-line only, like --raw-io
+#   --provider <name>: model provider the session talks to (harness/<name>/providers/<provider>.sh); default per
+#              harness, required for harnesses without one; command-line only, like --harness, because it
+#              decides which company receives the session's content
 #   --raw-io:  adds CAP_SYS_RAWIO for direct port I/O (e.g. a parallel port); off by default
 #              accepted in any position; `--` ends options. Command-line only: .env is sourced, so an env switch could stay on unnoticed
 #   --pci-device <bdf>: c-kmod only; passes the V4L2 and ALSA nodes of that one PCI device (e.g. 0000:01:00.0)
@@ -21,6 +24,12 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
 TAG="latest"
 
+# Version of the contract between the host and container halves of the provider
+# files. Raise it whenever either half of any provider file changes in a way the
+# other cannot tolerate. It must equal the claude-env.provider-api LABEL in
+# every harness Dockerfile; check_image_provider_api compares the two.
+PROVIDER_API=1
+
 # usage() is the single exit path for every misuse branch (too few arguments,
 # unknown option, unknown variant or harness) and for -h/--help; exiting 1 keeps
 # the exit status stable. It sits above the .env handling because the harness
@@ -29,17 +38,41 @@ TAG="latest"
 # and CLAUDE.md. The variant list is a hand-maintained copy of the
 # docker-compose.yml service names (also hand-listed in CLAUDE.md and
 # README.md); generating it from the compose file is deferred (issue-5). The
-# option lines for --harness, --kmod, --pci-device and --usb-disk change with the same four
-# places. The harness list is generated from harness/*/host.sh, not copied.
+# option lines for --harness, --provider, --kmod, --pci-device and --usb-disk change with the same four
+# places. The harness list and the provider lines are generated from harness/*/, not copied.
 usage() {
-    local d names=""
+    local d h p names="" plist default note
     for d in "$SCRIPT_DIR"/harness/*/host.sh; do
         [ -f "$d" ] || continue
         d="${d%/host.sh}"
         names="$names ${d##*/}"
     done
-    echo "Usage: $0 [--harness <name>] [--raw-io] [--kmod] [--pci-device <bdf>] [--usb-disk <vid:pid>] <variant> <host_path> [image_tag]" >&2
+    echo "Usage: $0 [--harness <name>] [--provider <name>] [--raw-io] [--kmod] [--pci-device <bdf>] [--usb-disk <vid:pid>] <variant> <host_path> [image_tag]" >&2
     echo "  harness:   One of:${names:- (none found)} (default: claude); command-line only" >&2
+    echo "  --provider <name>: model provider; command-line only; per harness:" >&2
+    for d in "$SCRIPT_DIR"/harness/*/host.sh; do
+        [ -f "$d" ] || continue
+        h="${d%/host.sh}"
+        h="${h##*/}"
+        plist=""
+        for p in "$SCRIPT_DIR/harness/$h/providers/"*.sh; do
+            [ -f "$p" ] || continue
+            p="${p##*/}"
+            p="${p%.sh}"
+            if [[ "$p" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+                plist="$plist $p"
+            fi
+        done
+        # A subshell keeps the sourced host.sh from replacing the real hooks.
+        # shellcheck source=/dev/null
+        default=$( . "$d" >/dev/null 2>&1; if declare -F harness_host_default_provider >/dev/null; then harness_host_default_provider; fi ) || default=""
+        if [ -n "$default" ]; then
+            note="(default: $default)"
+        else
+            note="(--provider required)"
+        fi
+        echo "      $h:${plist:- (none)} $note" >&2
+    done
     echo "  variant:   One of: java, c, c-pico, c-kmod, x86, snes, 68k, image-dev, java-docker, java-angular, gowin, kicad, arduino, android, fnirsi1013d" >&2
     echo "  host_path: Path on host to mount to /workspace in container" >&2
     echo "  image_tag: Optional image tag (default: latest)" >&2
@@ -50,21 +83,54 @@ usage() {
     exit 1
 }
 
-# scan_harness "$@": reads only --harness from the arguments and stores the
-# validated name in HARNESS_NAME (default claude). The harness must be known
-# before .env is read, because its forward list decides which variables .env
-# may not override, but every other switch is initialised after .env so .env
-# cannot turn them on; the pre-scan resolves only the harness early.
-# It stops at `--`, skips the value of --pci-device and --usb-disk (a value
-# that looks like --harness is that option's business), and never shifts the
-# real arguments.
-scan_harness() {
-    local seen=false value=""
+# early_option_value <seen-var> <option> "$@": the shared part of the --harness
+# and --provider branches of scan_early_options. Refuses a repeated option
+# (setting the caller's seen variable on first use), then stores the value of
+# `--<option> <value>` or `--<option>=<value>` in EARLY_VALUE and the number of
+# extra arguments the caller must shift in EARLY_SHIFT (1 or 0).
+early_option_value() {
+    local -n seen_ref="$1"
+    local opt="$2"
+    shift 2
+    if [ "$seen_ref" = true ]; then
+        echo "Error: --$opt given more than once" >&2
+        usage
+    fi
+    seen_ref=true
+    if [ "$1" = "--$opt" ]; then
+        if [ $# -lt 2 ]; then
+            echo "Error: --$opt needs a name" >&2
+            usage
+        fi
+        EARLY_VALUE="$2"
+        EARLY_SHIFT=1
+    else
+        EARLY_VALUE="${1#--"$opt"=}"
+        EARLY_SHIFT=0
+    fi
+}
+
+# scan_early_options "$@": reads --harness and --provider from the arguments
+# and stores the validated names in HARNESS_NAME (default claude) and
+# PROVIDER_ARG (empty when absent). Both must be known before .env is read,
+# because the provider's source names decide which variables .env may not
+# override, but every other switch is initialised after .env so .env cannot
+# turn them on. -h and --help leave through usage() here so help works with a
+# broken .env. Each option may appear once. The scan stops at `--`, skips the
+# value of --pci-device and --usb-disk (a value that looks like --harness is
+# that option's business), and never shifts the real arguments.
+scan_early_options() {
+    # shellcheck disable=SC2034 # set through the early_option_value nameref
+    local harness_seen=false provider_seen=false
     HARNESS_NAME="claude"
+    PROVIDER_ARG=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --)
                 break
+                ;;
+            -h|--help)
+                usage
                 ;;
             --pci-device|--usb-disk)
                 if [ $# -ge 2 ]; then
@@ -72,51 +138,111 @@ scan_harness() {
                 fi
                 ;;
             --harness|--harness=*)
-                if [ "$seen" = true ]; then
-                    echo "Error: --harness given more than once" >&2
+                early_option_value harness_seen harness "$@"
+                shift "$EARLY_SHIFT"
+                if ! [[ "$EARLY_VALUE" =~ ^[a-z0-9][a-z0-9-]*$ ]] || [ ! -f "$SCRIPT_DIR/harness/$EARLY_VALUE/host.sh" ]; then
+                    echo "Error: unknown harness '$EARLY_VALUE'" >&2
                     usage
                 fi
-                seen=true
-                if [ "$1" = "--harness" ]; then
-                    if [ $# -lt 2 ]; then
-                        echo "Error: --harness needs a name" >&2
-                        usage
-                    fi
-                    value="$2"
-                    shift
-                else
-                    value="${1#--harness=}"
-                fi
-                if ! [[ "$value" =~ ^[a-z0-9][a-z0-9-]*$ ]] || [ ! -f "$SCRIPT_DIR/harness/$value/host.sh" ]; then
-                    echo "Error: unknown harness '$value'" >&2
+                HARNESS_NAME="$EARLY_VALUE"
+                ;;
+            --provider|--provider=*)
+                early_option_value provider_seen provider "$@"
+                shift "$EARLY_SHIFT"
+                if ! [[ "$EARLY_VALUE" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+                    echo "Error: --provider needs a name" >&2
                     usage
                 fi
-                HARNESS_NAME="$value"
+                PROVIDER_ARG="$EARLY_VALUE"
                 ;;
         esac
         shift
     done
 }
 
-scan_harness "$@"
+# resolve_provider: sets PROVIDER and PROVIDER_EXPLICIT from PROVIDER_ARG, else
+# the harness's default (harness_host_default_provider, optional), else
+# refuses: a harness without a default must never start unrouted. The name is
+# the file name under harness/<harness>/providers/, so no table maps names.
+resolve_provider() {
+    PROVIDER_EXPLICIT=false
+    if [ -n "$PROVIDER_ARG" ]; then
+        PROVIDER="$PROVIDER_ARG"
+        PROVIDER_EXPLICIT=true
+    elif declare -F harness_host_default_provider >/dev/null; then
+        PROVIDER=$(harness_host_default_provider)
+    else
+        echo "Error: --provider is required for harness '$HARNESS'" >&2
+        usage
+    fi
+    if [ ! -f "$SCRIPT_DIR/harness/$HARNESS/providers/$PROVIDER.sh" ]; then
+        echo "Error: unknown provider '$PROVIDER' for harness '$HARNESS'" >&2
+        usage
+    fi
+}
+
+# load_provider: the provider file defines up to three optional functions;
+# unsetting them first keeps a previously sourced provider's definitions from
+# surviving into this one.
+load_provider() {
+    unset -f provider_host_source_names provider_host_setup provider_container_provision
+    # shellcheck source=/dev/null
+    . "$SCRIPT_DIR/harness/$HARNESS/providers/$PROVIDER.sh"
+}
+
+# Helpers for provider_host_setup. Provider files are sourced into this script,
+# so these two are part of the provider contract. Both exit 1 on failure and
+# never print a value, only the variable name and the rule: the gateway URL
+# is private and must not reach any script output.
+
+# provider_require_vars <NAME>...: the first name with an empty value fails.
+provider_require_vars() {
+    local name
+    for name in "$@"; do
+        if [ -z "${!name:-}" ]; then
+            echo "Error: $name is empty; set it in .env next to launch.sh or export it (provider $PROVIDER)" >&2
+            exit 1
+        fi
+    done
+    return 0
+}
+
+# provider_check_root_url <NAME>: each harness appends its own suffix (none for
+# Anthropic Messages, /v1 for the OpenAI routes), so the value is the bare root.
+provider_check_root_url() {
+    local name="$1" value="${!1:-}"
+    if [[ "$value" != http://* && "$value" != https://* ]] || [[ "$value" == */ ]] || [[ "$value" == */v1 ]]; then
+        echo "Error: $name must be the gateway root URL without a trailing slash or /v1" >&2
+        exit 1
+    fi
+    return 0
+}
+
+scan_early_options "$@"
 HARNESS="$HARNESS_NAME"
-# host.sh defines functions only; it is sourced before .env because its forward
-# list names the variables that need the shell-wins rule.
+# host.sh defines functions only; it is sourced before .env because the
+# provider choice depends on its default hook.
 # shellcheck source=harness/claude/host.sh
 . "$SCRIPT_DIR/harness/$HARNESS/host.sh"
+resolve_provider
+load_provider
 
 # Shell-exported values take precedence over .env values for every variable the
-# harness forwards (e.g. its token or API key): snapshot the non-empty shell
-# values, source .env, restore them.
-FORWARD_NAMES=()
-while IFS= read -r _name; do
-    if [ -n "$_name" ]; then
-        FORWARD_NAMES+=("$_name")
-    fi
-done < <(harness_host_forward_names)
+# provider reads (its key, URL and model variables): snapshot the non-empty
+# shell values, source .env, restore them. SNAPSHOT_NAMES only decides which
+# values are protected; FORWARD_NAMES, filled by provider_host_setup, decides
+# what reaches the container.
+SNAPSHOT_NAMES=()
+if declare -F provider_host_source_names >/dev/null; then
+    while IFS= read -r _name; do
+        if [ -n "$_name" ]; then
+            SNAPSHOT_NAMES+=("$_name")
+        fi
+    done < <(provider_host_source_names)
+fi
 unset _name
 declare -A _SHELL_VALUES=()
-for _name in "${FORWARD_NAMES[@]}"; do
+for _name in "${SNAPSHOT_NAMES[@]}"; do
     if [ -n "${!_name:-}" ]; then
         _SHELL_VALUES[$_name]="${!_name}"
     fi
@@ -129,10 +255,20 @@ for _name in "${!_SHELL_VALUES[@]}"; do
     printf -v "$_name" '%s' "${_SHELL_VALUES[$_name]}"
 done
 unset _name _SHELL_VALUES
-# A HARNESS line in .env must not redirect the launch: re-derive it from the
-# command line, the only source that is allowed to choose.
-scan_harness "$@"
+# .env is bash: it may define functions, arrays and HARNESS, PROVIDER or
+# PROVIDER_ARG lines. Only the command line and the repository files choose
+# routing, so every hook is dropped and re-derived from them. This guards data
+# only: .env is sourced code of the user's own, and a function it defines
+# under the name of a launch.sh helper is not defended against.
+unset -f harness_host_default_provider harness_host_prepare harness_host_args \
+    provider_host_source_names provider_host_setup provider_container_provision
+scan_early_options "$@"
 HARNESS="$HARNESS_NAME"
+# shellcheck source=harness/claude/host.sh
+. "$SCRIPT_DIR/harness/$HARNESS/host.sh"
+resolve_provider
+load_provider
+FORWARD_NAMES=()
 
 # set_pci_device <value>: validates the --pci-device value and stores it in
 # PCI_DEVICE; every misuse prints its own message and leaves through usage().
@@ -184,6 +320,52 @@ set_usb_disk() {
     USB_DISK="$value"
 }
 
+# guard_last_provider: a launch without --provider must not move a project away
+# from the provider it last used, because the default would silently send the
+# session's content to another company. The marker is written by
+# init-workspace.sh. Read-only.
+guard_last_provider() {
+    local marker="$PERSIST_DIR/.claude-env-provider" last=""
+    if [ "$PROVIDER_EXPLICIT" = true ] || [ ! -f "$marker" ]; then
+        return 0
+    fi
+    if ! last=$(head -n 1 "$marker"); then
+        echo "Error: cannot read $marker; pass --provider explicitly" >&2
+        exit 1
+    fi
+    if ! [[ "$last" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+        echo "Error: $marker does not hold a provider name; pass --provider explicitly" >&2
+        exit 1
+    fi
+    if [ "$last" != "$PROVIDER" ]; then
+        echo "Error: this project last used '$last'; pass --provider explicitly" >&2
+        exit 1
+    fi
+    return 0
+}
+
+# check_image_provider_api: the image's label must carry PROVIDER_API. An image
+# without the label predates providers and ignores CLAUDE_ENV_PROVIDER, which
+# is harmless only when the provider is the harness default. A failing inspect
+# (image not built) is left for docker run to report. Read-only.
+check_image_provider_api() {
+    local label default=""
+    if ! label=$(docker image inspect --format '{{with .Config.Labels}}{{index . "claude-env.provider-api"}}{{end}}' "$IMAGE_NAME:$TAG" 2>/dev/null); then
+        return 0
+    fi
+    if [ "$label" = "$PROVIDER_API" ]; then
+        return 0
+    fi
+    if [ -z "$label" ] && declare -F harness_host_default_provider >/dev/null; then
+        default=$(harness_host_default_provider)
+    fi
+    if [ -z "$label" ] && [ "$PROVIDER" = "$default" ]; then
+        return 0
+    fi
+    echo "Error: image ${IMAGE_NAME}:${TAG} does not support provider '$PROVIDER' (provider-api label '${label:-missing}', launch.sh needs $PROVIDER_API); rebuild with ./build.sh --harness $HARNESS $TAG $VARIANT" >&2
+    exit 1
+}
+
 # Options may appear anywhere on the command line; positionals keep their
 # order. `--` ends option parsing so a host path beginning with - stays
 # expressible.
@@ -225,15 +407,11 @@ while [ $# -gt 0 ]; do
         --usb-disk=*)
             set_usb_disk "${1#--usb-disk=}"
             ;;
-        # Validated and consumed by scan_harness; the value is skipped here.
-        --harness)
+        # Validated and consumed by scan_early_options; the value is skipped here.
+        --harness|--provider)
             shift
             ;;
-        --harness=*)
-            ;;
-        # Help is routed to usage(); see the exit-status note above usage().
-        -h|--help)
-            usage
+        --harness=*|--provider=*)
             ;;
         --)
             shift
@@ -274,6 +452,16 @@ ABSOLUTE_PATH=$(cd "$HOST_PATH" && pwd)
 PROJECT_NAME=$(basename "$ABSOLUTE_PATH")
 
 PERSIST_DIR="$ABSOLUTE_PATH/.${HARNESS}project"
+
+# Everything up to the first mkdir is read-only: a refusal here leaves the
+# project directory untouched. provider_host_setup validates, assigns every
+# variable it forwards and appends to FORWARD_NAMES and PROVIDER_ARGS.
+guard_last_provider
+PROVIDER_ARGS=()
+if declare -F provider_host_setup >/dev/null; then
+    provider_host_setup
+fi
+check_image_provider_api
 
 mkdir -p "$PERSIST_DIR/.serena"
 touch "$PERSIST_DIR/.bash_history"
@@ -859,6 +1047,7 @@ fi
 echo "Launching container with mounted path: $ABSOLUTE_PATH"
 echo "Project name: $PROJECT_NAME"
 echo "Harness: $HARNESS"
+echo "Provider: $PROVIDER"
 echo "Image: ${IMAGE_NAME}:${TAG}"
 # Printed on every raw-I/O launch so the elevated grant is visible per session.
 if [ "$RAW_IO" = true ]; then
@@ -883,7 +1072,9 @@ harness_host_args
 
 # Forwarded variables are exported and passed as -e NAME (never NAME=VALUE) so
 # the secret stays off the docker run argument list; empty values are skipped
-# so the container never sees a set-but-empty credential.
+# so the container never sees a set-but-empty credential. The one deliberate
+# exception is PROVIDER_ARGS, which may carry an empty ANTHROPIC_API_KEY
+# (-e ANTHROPIC_API_KEY=) so a stored API key cannot outrank the bearer token.
 FORWARD_ARGS=()
 for _name in "${FORWARD_NAMES[@]}"; do
     if [ -n "${!_name:-}" ]; then
@@ -901,13 +1092,15 @@ unset _name
 # resources/tools: it is unset at build time, so check-tools.sh would fail.
 # CLAUDE_ENV_KMOD and CLAUDE_ENV_PCI_DEVICE (empty when not given) follow the
 # same rule; kmod-nodes reads both. CLAUDE_ENV_USB_DISK (the USB ID, empty
-# when not given) likewise.
+# when not given) likewise. CLAUDE_ENV_PROVIDER (the provider name) is always
+# passed and follows the same rule.
 docker run -it --rm \
     -v "$ABSOLUTE_PATH:/workspace" \
     -v "$PERSIST_DIR/.serena:/home/codeuser/.serena" \
     -v "$PERSIST_DIR/.bash_history:/home/codeuser/.bash_history" \
     "${VARIANT_MOUNTS[@]}" \
     "${HARNESS_ARGS[@]}" \
+    "${PROVIDER_ARGS[@]}" \
     "${FORWARD_ARGS[@]}" \
     -e "PROJECT_NAME=$PROJECT_NAME" \
     -e "VARIANT=$VARIANT" \
@@ -915,6 +1108,7 @@ docker run -it --rm \
     -e "CLAUDE_ENV_KMOD=$KMOD" \
     -e "CLAUDE_ENV_PCI_DEVICE=$PCI_DEVICE" \
     -e "CLAUDE_ENV_USB_DISK=$USB_DISK" \
+    -e "CLAUDE_ENV_PROVIDER=$PROVIDER" \
     -p 24282:24282 \
     --init \
     "${DEVICE_ARGS[@]}" \

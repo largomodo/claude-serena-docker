@@ -37,6 +37,79 @@ harness_provision() {
     if [ -f "$WORKSPACE_DIR/.pi/mcp.json" ] && jq -e '.mcpServers.serena' "$WORKSPACE_DIR/.pi/mcp.json" >/dev/null 2>&1; then
         warn "$WORKSPACE_DIR/.pi/mcp.json defines serena -- a trusted project's entry replaces the registered one"
     fi
+    # Project settings outrank the agent directory's, so a defaultProvider
+    # there can send the session to a provider other than the selected one,
+    # under every provider.
+    if [ -f "$WORKSPACE_DIR/.pi/settings.json" ] && jq -e '.defaultProvider' "$WORKSPACE_DIR/.pi/settings.json" >/dev/null 2>&1; then
+        warn "$WORKSPACE_DIR/.pi/settings.json sets defaultProvider -- it overrides the provider chosen at launch"
+    fi
+}
+
+# pi_json_edit <file> <jq filter> [jq args...]: applies the filter to the file
+# (to {} when it does not exist), writes a temp file in the same directory and
+# renames it over the file, so Pi never reads a half-written file. Invalid JSON
+# or a failing filter leaves the file alone, names it and returns 1. Provider
+# files call this; callers decide whether a failure is fatal.
+pi_json_edit() {
+    local file="$1" filter="$2" tmp status=0
+    shift 2
+    if ! tmp=$(mktemp "$(dirname "$file")/.pi-json-edit.XXXXXX"); then
+        echo "  Error: cannot create a temporary file next to $file"
+        return 1
+    fi
+    if [ -f "$file" ]; then
+        jq "$@" "$filter" "$file" > "$tmp" 2>/dev/null || status=$?
+    else
+        printf '{}\n' | jq "$@" "$filter" > "$tmp" 2>/dev/null || status=$?
+    fi
+    if [ "$status" -ne 0 ]; then
+        rm -f "$tmp"
+        echo "  Error: cannot edit $file (invalid JSON or a failing edit)"
+        return 1
+    fi
+    if ! mv "$tmp" "$file"; then
+        rm -f "$tmp"
+        echo "  Error: cannot replace $file"
+        return 1
+    fi
+    return 0
+}
+
+# pi_split_ids <comma list>: prints each non-empty, space-trimmed ID on its own
+# line. Split with `IFS=, read -ra`, never by unquoted expansion: IDs may
+# contain glob characters such as [1m].
+pi_split_ids() {
+    local parts=() id
+    IFS=, read -ra parts <<< "$1"
+    for id in "${parts[@]}"; do
+        id="${id#"${id%%[![:space:]]*}"}"
+        id="${id%"${id##*[![:space:]]}"}"
+        if [ -n "$id" ]; then
+            printf '%s\n' "$id"
+        fi
+    done
+    return 0
+}
+
+# pi_drop_provider_state: removes the image-owned gateway entry from
+# ~/.pi/agent/models.json so a launch under another provider leaves no stale
+# entry (its URL and model list). Never creates the file; other providers in it
+# are untouched. Returns 1 for an unreadable file or a failed edit.
+pi_drop_provider_state() {
+    local models="$HOME_DIR/.pi/agent/models.json"
+    if [ ! -f "$models" ]; then
+        return 0
+    fi
+    if ! jq empty "$models" >/dev/null 2>&1; then
+        echo "  Error: $models is not valid JSON"
+        return 1
+    fi
+    if jq -e '(.providers // {}) | has("gateway")' "$models" >/dev/null 2>&1; then
+        if ! pi_json_edit "$models" 'del(.providers.gateway)'; then
+            return 1
+        fi
+    fi
+    return 0
 }
 
 # harness_mcp_register <name> <direct|deferred> [K=V ...] -- <cmd...>

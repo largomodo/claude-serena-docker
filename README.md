@@ -1,6 +1,6 @@
-# Claude Code / Pi & Serena Environment
+# Claude Code / Pi / Codex & Serena Environment
 
-A containerized development environment integrating an agent CLI, either Anthropic's **Claude Code** (default) or the **Pi** coding agent, with the **Serena** autonomous coding agent, supporting 15 domain-specific variants. The agent CLI is the *harness*, selected at build and launch with `--harness <name>`.
+A containerized development environment integrating an agent CLI, Anthropic's **Claude Code** (default), the **Pi** coding agent or OpenAI's **Codex** CLI, with the **Serena** autonomous coding agent, supporting 15 domain-specific variants. The agent CLI is the *harness*, selected at build and launch with `--harness <name>`.
 
 This project orchestrates an ephemeral runtime that provisions tool configuration, language servers, and authentication persistence automatically, eliminating environment drift between host and agent.
 
@@ -8,7 +8,7 @@ This project orchestrates an ephemeral runtime that provisions tool configuratio
 
 *   **Docker** (tested with Docker Engine 24+; Docker Desktop also works)
 *   **Internet access** at container startup — the init script clones configuration from GitHub (`largomodo/claude-config`) on first launch and pulls updates on subsequent launches
-*   **Anthropic API credentials** — see [Authentication](#authentication) below
+*   **Model provider credentials** — one credential for the provider you launch with (`anthropic` for Claude Code, `openrouter` for Pi, by default); see [Authentication](#authentication) below
 
 ## Core Components
 
@@ -16,7 +16,8 @@ This project orchestrates an ephemeral runtime that provisions tool configuratio
 *   **Runtime:** Python 3 (managed via `uv`); Temurin JDK 25 in the java, java-docker, java-angular, x86, snes, 68k, kicad and android variants
 *   **Agent Stack:**
     *   **Claude Code:** CLI interface for Anthropic's models (harness `claude`, the default).
-    *   **Pi:** `pi` CLI (npm `@earendil-works/pi-coding-agent`, pinned by `PI_VERSION` in `harness/pi/Dockerfile`) that reaches models through OpenRouter (harness `pi`).
+    *   **Pi:** `pi` CLI (npm `@earendil-works/pi-coding-agent`, pinned by `PI_VERSION` in `harness/pi/Dockerfile`) that reaches models through the provider chosen at launch, OpenRouter by default (harness `pi`).
+    *   **Codex:** `codex` CLI (npm package, pinned by `CODEX_VERSION` in `harness/codex/Dockerfile`) that reaches models through the provider chosen at launch; `--provider` is required (harness `codex`).
     *   **Serena:** Autonomous agent acting as an MCP (Model Context Protocol) server.
 
 ## Variants
@@ -49,6 +50,8 @@ Each image also ships a tool sheet (`resources/tools/`) delivered to every agent
 
 ### 1. Authentication
 
+The credential belongs to the selected provider (see `--provider` under Launch): `CLAUDE_CODE_OAUTH_TOKEN` for `anthropic`, `OPENROUTER_API_KEY` for `openrouter`.
+
 Create a `.env` file in the project root (it is gitignored):
 
 ```bash
@@ -56,7 +59,7 @@ Create a `.env` file in the project root (it is gitignored):
 CLAUDE_CODE_OAUTH_TOKEN=your-token-here
 ```
 
-`launch.sh` sources this file and passes the token into the container. You can also export the variable in your shell — shell-exported values take precedence over `.env`.
+`launch.sh` sources this file and passes the selected provider's variables into the container. You can also export a variable in your shell — shell-exported values take precedence over `.env`.
 
 If no token is provided, Claude Code will prompt for interactive authentication on first launch.
 
@@ -70,6 +73,57 @@ OPENROUTER_API_KEY=your-key-here
 `launch.sh --harness pi` forwards the key into the container; a shell-exported value wins over `.env`, as for the Claude token. Never run `/login` inside the container: the key arrives through the environment, and Pi has no permission layer, so every process in the container can read it. Set a spending limit on the key. `launch.sh` warns when the key is empty.
 
 Pi has no image default model. With only `OPENROUTER_API_KEY` set, Pi starts on the `openrouter` provider; pick the model with `/model` (or `pi --model openrouter/<id>`). The choice persists per project in `.piproject/.pi/agent/settings.json`.
+
+Variables read from `.env` (or the shell; a shell value wins). `launch.sh` forwards only the variables of the selected provider, by name (`-e NAME`), so no value appears on the `docker run` argument list. `.env.example` lists the same names with empty values; copy it to `.env`.
+
+| Variable | Meaning | Used by |
+| --- | --- | --- |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Claude subscription token | claude/anthropic |
+| `GATEWAY_API_KEY` | The single bearer key of the company LLM gateway | claude/gateway |
+| `GATEWAY_BASE_URL` | Gateway root, no trailing slash and no `/v1`; each harness appends its own suffix. Lives in `.env` only and is never printed | claude/gateway |
+| `GATEWAY_MODELS` | Comma-separated model IDs served on the Chat Completions route | pi/gateway |
+| `GATEWAY_MESSAGES_MODELS` | Comma-separated model IDs served on the Messages route | pi/gateway |
+| `GATEWAY_CODEX_MODEL` | Model Codex uses on the gateway | codex/gateway |
+| `GATEWAY_{FABLE,OPUS,SONNET,HAIKU,SUBAGENT}_MODEL` | Model per Claude Code role | claude/gateway |
+| `OPENROUTER_API_KEY` | OpenRouter key | claude/openrouter, pi/openrouter, codex/openrouter |
+| `OPENROUTER_{FABLE,OPUS,SONNET,HAIKU,SUBAGENT}_MODEL` | Model per Claude Code role; defaults to the `~anthropic/claude-*-latest[1m]` aliases | claude/openrouter |
+| `OPENROUTER_CODEX_MODEL` | Model Codex uses on OpenRouter; defaults to the `~openai/gpt-sol-latest` alias | codex/openrouter |
+
+`--provider` is command-line only and one provider applies per launch: no `.env` line selects it, and a launch never mixes providers.
+
+#### Routing invariants
+
+The provider decides which company receives the session's content, so selection is strict and routing is checked at every step:
+
+- I1: only the selected provider's variables are named on `docker run`; a credential of another provider never reaches the container, whether it sits in `.env` (with or without `export`) or in the host shell.
+- I2: no secret value appears on the `docker run` argument list; forwarding is `-e NAME` with the value exported.
+- I3: the configuration the image writes selects the chosen provider. `provider_container_provision` is fatal on failure, so a launch whose provider configuration cannot be written stops instead of starting unrouted; a container with no resolvable provider exits (codex has no default provider).
+- I4: the gateway URL appears in no tracked file and in no script output. State folders may contain it; each has its own `*` `.gitignore`.
+- I5 (best effort): stored credentials or settings in the state folder that could outrank the forwarded ones are refused where the marker is reliable and the precedence is known, otherwise warned about.
+- I6 (best effort): project files under `/workspace` that redirect the harness (`.claude/settings*.json` with `env.ANTHROPIC_*` or `apiKeyHelper`, `.pi/settings.json` with `defaultProvider`, a trusted `.codex/config.toml` with `model`) produce a warning for every provider, including the default. They are the user's files and are never refused or edited.
+- I7: a launch without `--provider` never switches a project away from the provider it last used.
+
+Accepted tradeoffs: an unknown variant is rejected only after the state folder has been created, so a mistyped variant leaves an empty `.<harness>project/` behind; the `/model` choice and resumable sessions persist across providers (Troubleshooting); traffic that carries no session content is out of scope and listed per harness below.
+
+#### Network contact outside the selected provider
+
+| Harness / provider | Switched off | Remains |
+| --- | --- | --- |
+| claude / anthropic | nothing | Anthropic's own update, telemetry and onboarding traffic |
+| pi / gateway | `PI_OFFLINE=1`: Pi's own startup network operations | Nothing outside the gateway |
+| pi / openrouter | nothing: Pi keeps network access for the model catalogue refresh | Pi's own update and package checks |
+| codex / gateway, openrouter | `check_for_update_on_startup = false` and `[feedback] enabled = false` in the requirements file, `[analytics] enabled = false` in the seeded `config.toml` | Traffic carrying no session content that those switches do not cover |
+| claude / gateway, openrouter | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`: telemetry and other non-essential requests. `tests/cell-request-shape.sh` checks that the session still reaches the endpoint with the flag set | Traffic carrying no session content that the flag does not cover; under openrouter, gateway model discovery stays on (`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`) |
+
+#### Provider matrix
+
+| Harness | anthropic | gateway | openrouter |
+| --- | --- | --- | --- |
+| claude | default | yes | yes |
+| pi | - | yes | default |
+| codex | - | yes (`--provider` required) | yes (`--provider` required) |
+
+The claude/gateway cell applies the OpenRouter guide's variables to the company gateway. That is an inference, validated by the request shape the stub gateway records and by the user's real-key session.
 
 ### 2. Build
 Build the image using the host's UID/GID context:
@@ -98,10 +152,12 @@ Build the image using the host's UID/GID context:
 ### 3. Launch
 Mount a local project directory to the container's workspace:
 ```bash
-./launch.sh [--harness <name>] [--raw-io] [--kmod] [--pci-device <bdf>] [--usb-disk <vid:pid>] <variant> /path/to/your/project [tag]
+./launch.sh [--harness <name>] [--provider <name>] [--raw-io] [--kmod] [--pci-device <bdf>] [--usb-disk <vid:pid>] <variant> /path/to/your/project [tag]
 ```
 
 `--harness <name>` (default `claude`) selects the image family `<name>-env-<variant>` and the state folder `.<name>project/`; like `--raw-io` it is command-line only, so a `HARNESS` line in `.env` cannot redirect a launch. Pi: `./launch.sh --harness pi <variant> /path/to/your/project`.
+
+`--provider <name>` selects the model provider for the session, independently of the harness. A provider is a file `harness/<harness>/providers/<name>.sh`; `claude` defaults to `anthropic` and `pi` to `openrouter`, and a harness without a default provider requires `--provider`. Like `--harness` it is command-line only: a `PROVIDER` line in `.env` is ignored, because the provider decides which company receives the session's content. The same reason makes provider provisioning fatal (a failed write stops the launch, never falls back to another provider) and gives codex no default provider, so it always requires `--provider`. A launch without `--provider` never switches a project away from the provider it last used: `launch.sh` compares the harness default with `<state folder>/.claude-env-provider` and refuses on a mismatch, naming the `--provider` to pass. The launch summary prints a `Provider:` line after `Harness:`.
 
 `--raw-io` adds `CAP_SYS_RAWIO` to the container (`--cap-add SYS_RAWIO`) so tools can use `ioperm`/`iopl` and `inb`/`outb` on host I/O ports, for example uCON64 on a PCI/PCIe parallel card. It is named for the capability, not the device: `--parallel-port` would understate what `CAP_SYS_RAWIO` grants and imply `/dev/parport*` passthrough, which does not happen. It is off by default, applies to every variant, and is accepted in any position (`--` ends option parsing; a host path beginning with `-` needs it). It is a command-line flag only, with no `.env` or environment equivalent, because `launch.sh` sources `.env` and a switch there could stay on unnoticed. The capability sits in the bounding set only, so run the tool through `sudo` (`sudo ucon64 ...`); `codeuser` itself has no effective capability. Port I/O needs no `/dev` node, and Docker's default seccomp profile admits `ioperm`/`iopl` once `CAP_SYS_RAWIO` is present, so no seccomp, AppArmor or `--privileged` relaxation is added. It requires a rootful Docker daemon on the host and a host kernel without lockdown; `launch.sh` warns about either condition and still launches, because `DOCKER_HOST` may name a different machine than the one it inspects. **Security consequence:** anything in the container that can use `sudo`, including an agent, can then write host I/O ports and hang or compromise the host. Launch with the flag only for sessions that need it. The container receives `CLAUDE_ENV_RAW_IO=true|false`, set at launch only: it must not appear in a tool-sheet `## Environment` table, because `check-tools.sh` runs at build time, where it is unset, and would fail the build. The base tool sheet (`resources/tools/base.md`) deliberately omits the variable: its token cap leaves no room, so agents learn about the switch from this README and not from the sheet; do not add a bullet there. Capabilities are fixed at container creation, so enabling it later means relaunching.
 
@@ -199,7 +255,7 @@ serena project create --language <lang> --index
 
 ## Persistence
 
-All mutable state lives in one state folder per harness at the workspace root: `.claudeproject/` for claude, `.piproject/` for pi (`.<harness>project/` in general; gitignored). Every cache below is per folder, so the same project launched under both harnesses keeps two independent sets. `.ghidra-projects/` is shared across harnesses on purpose: it holds Ghidra analysis work product (the project's own artifacts), not harness state, so it sits outside `.<name>project/`. Configs, credentials, and caches survive container restarts as long as the same host directory is mounted.
+All mutable state lives in one state folder per harness at the workspace root: `.claudeproject/` for claude, `.piproject/` for pi, `.codexproject/` for codex (`.<harness>project/` in general; gitignored). Every cache below is per folder, so the same project launched under both harnesses keeps two independent sets. `.ghidra-projects/` is shared across harnesses on purpose: it holds Ghidra analysis work product (the project's own artifacts), not harness state, so it sits outside `.<name>project/`. Configs, credentials, and caches survive container restarts as long as the same host directory is mounted.
 
 What is persisted:
 - **Claude Code config** (`~/.claude/`, claude harness; `.claudeproject/.claude`) — settings, prompts, MCP registrations. Note: `settings.json` here is per-project and not part of the pulled config repo; container-wide defaults live in the image's managed settings file instead (see Configuration below).
@@ -215,13 +271,20 @@ What is persisted:
 - **Docker image storage** (`~/.local/share/docker/`) — inner Docker daemon's data-root (java-docker variant only); persisted so Testcontainers/Dev Services image pulls (postgres, kafka, ryuk, etc.) survive a relaunch, unlike image-dev's ephemeral inner storage
 - **Shell history** (`~/.bash_history`)
 - **Claude Code credentials** (`~/.claude.json`, claude harness) — API tokens and onboarding state
+- **Provider marker** (`.claude-env-provider` in each state folder) — the provider the last launch provisioned; `launch.sh` reads it for the last-provider guard and `init-workspace.sh` rewrites it after provisioning
+- **Gateway URL** — a state folder may contain the gateway URL (for example the `models.json` of Pi); each state folder carries its own `*` `.gitignore`, so it never reaches the project repository
+- **Codex state** (`~/.codex/`, codex harness; `.codexproject/.codex`) — `config.toml` is seeded once (approval policy never, sandbox danger-full-access, analytics off) and is the user's afterwards; `AGENTS.md` is regenerated from the image on each launch; the provider definition (and with it the gateway URL) is not in the state folder: under design R it is written to the container's `/etc/codex/requirements.toml` on every launch
 - **Pi state** (`~/.pi/`, pi harness; `.piproject/.pi`) — sessions, settings (including the persisted `/model` choice), MCP registrations and the tool sheet `agent/APPEND_SYSTEM.md`, regenerated from the image on each launch
 
 Not persisted on purpose: the REA skill under `~/.claude/skills/reverse-engineer-anything` (`~/.pi/agent/skills/` under pi) (x86, 68k, android) is re-copied from the image on every launch so it always matches the baked REA version, and REA's own cache/state under `~/.rea` is ephemeral (every analysis session is an ephemeral Ghidra project anyway).
 
 ## Pi harness notes
 
-- Pi reaches models through OpenRouter only; see Authentication for the key and `/model`.
+- Pi reaches models through `gateway` or `openrouter` (default); see Authentication for the variables and `/model`.
+- The `gateway` entry in `~/.pi/agent/models.json` is image-owned and regenerated on every launch, so edits there are overwritten. Tune models in `~/.pi/agent/gateway-model-overrides.json` instead: an object keyed by model ID, merged over each generated entry. Pi's defaults are conservative: 128k context and no reasoning until an override sets them.
+- The key is never written to the state folder: `models.json` holds the literal string `$GATEWAY_API_KEY`. A broken `models.json` stops a gateway launch and only warns under openrouter; a model ID listed in both `GATEWAY_MODELS` and `GATEWAY_MESSAGES_MODELS` is an error.
+- On a provider switch Pi's `settings.json` `defaultProvider`/`defaultModel` are handled so a stale default does not point at a provider the session is not using; pick the model again with `/model`.
+- A5 result (stub gateway): the anthropic-messages base URL is the gateway root without `/v1` and Pi then POSTs `/v1/messages`; `authHeader` is true for both routes. The Chat Completions route sends only `Authorization`; the Messages route also sends `x-api-key` (Pi's Anthropic client sets it from the same gateway key). The gateway receives the key in both headers, so `tests/cell-request-shape.sh --model <messages ID> pi gateway` requires `Authorization` on that route and allows `x-api-key`; every other cell still requires its absence.
 - Pi has no permission layer: it runs every tool call without confirmation, and the OpenRouter key is readable by every process in the container. Use a key with a spending limit.
 - A trusted project's own `.pi/APPEND_SYSTEM.md` replaces the image's tool sheet, and a `serena` entry in the project's `.pi/mcp.json` replaces the registered one; `init-workspace.sh` warns at launch when either exists.
 - Pi also reads a project's `CLAUDE.md` and `AGENTS.md` as context files.
@@ -229,10 +292,54 @@ Not persisted on purpose: the REA skill under `~/.claude/skills/reverse-engineer
 - The x86, 68k, android and java-angular variants put `/opt/node` (Node 24) first on PATH, so Pi runs on Node 24 there and on the apt Node 22 elsewhere. One `.piproject` shared across variants therefore sees mixed Node majors; Pi tolerates this, but native npm dependencies in its state would not.
 - Serena runs with `harness/pi/serena-context.yml` (Serena ships no Pi context) and registers with direct tool exposure.
 
+## Codex harness notes
+
+- Start with `./launch.sh --harness codex --provider gateway <variant> /path/to/your/project` (or `--provider openrouter`); the harness has no default provider, so `--provider` is required and the image sets no `CLAUDE_ENV_DEFAULT_PROVIDER`.
+- **Requirements file routing.** Verified against `CODEX_VERSION` 0.179.0 with a stub gateway in a throwaway container: Codex reads `/etc/codex/requirements.toml` on Linux, and `model_provider` and `[model_providers.*]` there are honoured by `codex exec`, `codex exec resume --last` and `env -i HOME=$HOME PATH=$PATH GATEWAY_API_KEY=x codex exec ...`, each recording `POST /v1/responses` with an `Authorization` header; with the file moved away the same command fails with "Not logged in" instead, so the file is what routes. The image makes `/etc/codex` owned by codeuser and `codex_write_provider` rewrites the file on every launch (temp file and rename), so every way of starting Codex is routed without a wrapper, `cli_auth_credentials_store = "ephemeral"` keeps a stored login out, and the gateway URL stays out of the state folder. Because the requirements file reaches every invocation, no profile file or `codex` wrapper is shipped. Every provider value written into the file passes `codex_toml_string`, which refuses a double quote, a backslash or a newline (the message names the field, never the value), so a `.env` value cannot break out of its TOML string.
+- **Model default.** Codex 0.179.0 ignores a model placed in the requirements file (`[models.new_thread]` or a top-level `model`) and falls back to its built-in default, so `codex_write_provider` writes `model = "<id>"` to the system `/etc/codex/config.toml` on every launch. That layer sits below the user's `~/.codex/config.toml`, so a `model` set there, or `codex -m <id>`, wins; the provider stays enforced either way.
+- **OpenRouter.** `--provider openrouter` needs `OPENROUTER_API_KEY` and uses OpenRouter's Responses route (`https://openrouter.ai/api/v1`) with the `~openai/gpt-sol-latest` alias unless `OPENROUTER_CODEX_MODEL` names another model. Checked with a real key against 0.179.0: `codex exec` answers, runs a shell tool call and `codex exec resume --last` continues the session. Codex has no metadata for alias IDs and prints "Model metadata ... not found. Defaulting to fallback metadata"; a versioned ID in `OPENROUTER_CODEX_MODEL` that Codex knows avoids it. OpenRouter answers 402 when the key's balance cannot cover the output tokens a request may use; a key limited to 1 USD hit that on an expensive model (65,536 tokens requested) and not on the default alias. There is no stub request-shape test for this cell because its URL is fixed.
+- Codex runs with no sandbox of its own: the container is the sandbox. `config.toml` is seeded once with approval policy `never`, sandbox `danger-full-access` and `[analytics] enabled = false`, and is the user's afterwards; provider keys and URLs never go into it. Sandbox check: inside the unprivileged container `codex sandbox linux -- <cmd>` fails with `bwrap: No permissions to create a new namespace`, so Codex's own `workspace-write` sandbox cannot run there; a user who wants it sets `sandbox_mode` in their own `config.toml` on a host that allows user namespaces.
+- Behaviour of 0.179.0 the harness relies on: `codex mcp add` replaces an existing entry (`harness/codex/container.sh` runs `codex mcp remove`, which returns 0 when nothing is registered, then `codex mcp add`) and works before any login; the global instructions file is `~/.codex/AGENTS.md` (its content reaches the request body); user skills in `~/.codex/skills` are listed to the model; `npm install -g --ignore-scripts @openai/codex` yields a working `codex --version`; `codex exec` outside a git repository refuses to run without `--skip-git-repo-check`, which `tests/cell-request-shape.sh` passes.
+- Serena registers with `codex mcp add` (written into the user's `config.toml` as an `mcp_servers` table); the exposure argument has no Codex equivalent and is ignored. Bundled skills are copied to `~/.codex/skills` on every launch.
+- A project's `.codex/config.toml` that sets `model` overrides the model chosen for the provider; `container.sh` warns about it.
+
 ## Troubleshooting
 
 **Serena tools don't appear in the agent (Claude Code or Pi)**
 The MCP registration runs on every launch (remove-then-add, so it converges after an image upgrade) but suppresses errors. Under the REPL agent interface Serena exposes only `mcp__serena__serena_repl` and `mcp__serena__initial_instructions`, so a tool list or allowlist that expects per-operation names such as `mcp__serena__find_symbol` shows none of them even when registration succeeded; `/mcp` should list the two REPL tools. If `/mcp` shows Serena as failed, run `mcp-reregister` in the container (the same registration pass the entrypoint runs, through the harness hook) and reload the session.
+
+**launch.sh refuses: the project last ran under another provider**
+A launch without `--provider` uses the harness default. When `<state folder>/.claude-env-provider` names a different provider, `launch.sh` stops before creating anything and prints the `--provider` to pass. Pass `--provider <name>` to keep the last provider, or to switch on purpose.
+
+**launch.sh refuses: image label missing or different**
+Each harness image carries `LABEL claude-env.provider-api=1` and `launch.sh` holds the same number (`PROVIDER_API`). A different value, or a missing label on a non-default provider, stops the launch with the rebuild command; images built before the provider mechanism need one rebuild (`./build.sh --harness <name>`).
+
+**Container exits: "no model provider selected"**
+The image has no default provider (codex) and the container was started without `CLAUDE_ENV_PROVIDER`, for example by plain `docker run`. Start it with `./launch.sh --harness <name> --provider <name> <variant> <dir>`.
+
+**Container exits: "provider '<name>' is not in this image"**
+The image lacks `/usr/local/share/claude-env/providers/<name>.sh`: it was built before that provider file existed. Rebuild with the command the message prints (`./build.sh --harness <name> <tag> <variant>`).
+
+**Which provider is a running container using?**
+Run `echo $CLAUDE_ENV_PROVIDER` in the container; the Workspace Ready banner prints the same value and `.claude-env-provider` in the state folder records it.
+
+**claude/gateway or claude/openrouter refuses: a stored credential would outrank the token**
+`launch.sh` refuses when `.claudeproject/.claude/.credentials.json` holds a stored login (`claudeAiOauth`), or when the stored settings (`.claudeproject/.claude/settings.json`, `settings.local.json`) set `ANTHROPIC_*` or an `apiKeyHelper`: Claude Code could send the session through that credential instead of the bearer token. Ways out: remove the stored login (`/logout` under `anthropic`, then relaunch), delete the offending settings keys, or use a fresh state folder. Project settings under `/workspace/.claude` only warn. The login refusal is kept as an error: token-only use writes no stored login, and the stub run cannot show which credential wins when both are present.
+
+**After switching provider: model and session state**
+The `/model` choice and resumable sessions persist in the state folder across providers. Pick the model again after a switch, and do not `--resume` a session started under another provider. `/fast` needs versioned model IDs.
+
+**Onboarding with only a gateway token**
+Claude Code's onboarding and the `.claude.json` first-launch handoff are expected to work unchanged when `ANTHROPIC_AUTH_TOKEN` is the only credential. Only an interactive first launch exercises them, so the stub run (`claude -p`) cannot confirm it: it is a manual check on a fresh state folder. If onboarding blocks the session, the remedy is a `provider_container_provision` in the gateway and openrouter provider files that sets `hasCompletedOnboarding` in `~/.claude.json` with `jq` when the file lacks it; the anthropic cell is unaffected.
+
+**Recorded stub results**
+`tests/cell-request-shape.sh` runs the claude cells against `tests/stub-gateway.py`, which records only the method, path and authentication header names of each request. Results of the runs against `claude-env-c`:
+
+- A1: `claude/gateway` with `-e ANTHROPIC_API_KEY=` and with `--drop-arg ANTHROPIC_API_KEY=` sends the same requests (`POST /v1/messages` with `Authorization`, no `x-api-key`), and the paired run is not harmful, so the empty pair stays (DL-028 branch: kept).
+- A3: a fresh state folder with only `CLAUDE_CODE_OAUTH_TOKEN` (anthropic, pointed at the stub) writes no `.credentials.json`, so the stored-login refusal does not block token-only users from switching providers.
+- A4: with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` set and `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` added, a `GET /v1/models` discovery request still reaches the stub, so the openrouter cell keeps both flags.
+- A9: with a fixture `claudeAiOauth` login stored in the state folder, the gateway cell still sends `Authorization` only and no `x-api-key`; the stub does not record values, so which credential the header carried is not established. The refusal therefore stays an error (the conservative option).
+- A2 (onboarding with only a gateway token): the automated part passes (a fresh project reaches the stub with only `ANTHROPIC_AUTH_TOKEN`); the interactive onboarding is a pending manual check.
 
 **Indexing is slow or fails on first launch**
 LSP servers have a cold-start issue where their initial startup exceeds Serena's 10-second LSP timeout. The init script retries with 5-second delays between attempts. The number of retries is 3 for the Java-bearing variants (java, java-docker, java-angular) and 2 for every other variant that creates a Serena project. The Java and C/C++ language servers are baked into the image, so no download happens on first index; the Angular LS and other SolidLSP-managed servers still download once into `~/.serena`.
@@ -525,15 +632,17 @@ For contributors and maintainers — details on how the container works internal
 
 A harness is the agent CLI in the container. Image names derive from the directory name: `agent-env-common` (no harness) -> `<name>-env-base` -> `<name>-env-<variant>`; the state folder is `.<name>project/`. Each `harness/<name>/` holds:
 
-- `Dockerfile`: `FROM agent-env-common`, installs the CLI, stages `container.sh` as `/usr/local/share/claude-env/harness.sh`, sets `ENV HARNESS=<name> HARNESS_CMD=<binary>`.
+- `Dockerfile`: `FROM agent-env-common`, installs the CLI, stages `container.sh` as `/usr/local/share/claude-env/harness.sh`, sets `ENV HARNESS=<name> HARNESS_CMD=<binary>`, copies `providers/` into the image, sets `LABEL claude-env.provider-api=1` and, for a harness with a default provider, `ENV CLAUDE_ENV_DEFAULT_PROVIDER=<name>`, which must equal what that harness's `harness_host_default_provider` prints.
+- Codex has `Dockerfile`, `container.sh`, `host.sh` and `providers/gateway.sh`; it needs no wrapper.
 - `container.sh`: container hooks, sourced by `init-workspace.sh` and `mcp-reregister`. Functions only, nothing runs at source time.
   - `harness_provision`: config setup and tool-sheet delivery; runs in the main shell and may `exit 1`.
   - `harness_mcp_register <name> <direct|deferred> [K=V ...] -- <cmd...>`: registers one MCP server.
   - `harness_install_skill <dir>`: copies a bundled skill into the harness's skills directory.
   - `harness_serena_context`: prints the value for `serena start-mcp-server --context`.
   - `harness_start_hint`: prints the command that starts a session.
+- `providers/<provider>.sh`: one file per provider, sourced by `launch.sh` on the host and by `init-workspace.sh` in the container (copied to `/usr/local/share/claude-env/providers/`). Functions only; the contract is in `harness/README.md`.
 - `host.sh`: host hooks, sourced by `launch.sh`.
-  - `harness_host_forward_names`: variable names forwarded into the container as `-e NAME` (shell values win over `.env`).
+  - `harness_host_default_provider`: prints the provider used when `--provider` is absent. A harness without it requires `--provider`.
   - `harness_host_prepare`: pre-creates state-folder directories the mounts need.
   - `harness_host_args`: appends mounts and variables to `HARNESS_ARGS`.
 - Harness-owned files: claude has `managed-settings.json` and `.bash_aliases`; pi has `serena-context.yml`.
@@ -544,11 +653,20 @@ A harness is the agent CLI in the container. Image names derive from the directo
 
 1. `harness/<name>/Dockerfile`: `FROM agent-env-common:${BASE_TAG}`; install the CLI; stage `container.sh` as `/usr/local/share/claude-env/harness.sh`; `ENV HARNESS=<name> HARNESS_CMD=<binary>`; run `$HARNESS_CMD --version` (before removing any state it creates); keep the `trafilatura-ua.sh` lines last.
 2. `harness/<name>/container.sh` with the five hooks above.
-3. `harness/<name>/host.sh` with the three hooks above.
+3. `harness/<name>/host.sh` with the three hooks above; without `harness_host_default_provider` the harness requires `--provider`, and its Dockerfile sets no `CLAUDE_ENV_DEFAULT_PROVIDER`.
+3a. `harness/<name>/providers/<provider>.sh` for each provider the harness supports, plus `COPY` and the label in the Dockerfile.
 4. `.gitignore`: add `.<name>project/`.
 5. Hand-kept docs: the `harness/CLAUDE.md` row, the root `CLAUDE.md` harness row and available-harnesses line, and the harness references in this README (intro, authentication, persistence).
 
 Variant Dockerfiles, tool sheets and notes need no change: they build FROM `${HARNESS}-env-base` through the `BASE_IMAGE` arg, and `build.sh`/`launch.sh` discover the harness from the `harness/<name>/` directory.
+
+#### Adding a provider
+
+1. Create `harness/<harness>/providers/<provider>.sh`. The file name is the identity and must match `^[a-z0-9][a-z0-9-]*$`; no table maps names.
+2. Define functions only, from `provider_host_source_names`, `provider_host_setup` and `provider_container_provision` (all optional). The rules for each are in `harness/README.md` (Providers).
+3. Rebuild the harness image so the file reaches `/usr/local/share/claude-env/providers/`.
+4. Raise `LABEL claude-env.provider-api` in every harness Dockerfile and `PROVIDER_API` in `launch.sh` together when the provider contract changes in a way old images cannot honour.
+5. Add the provider to the hand-kept docs: the available-providers line in the root `CLAUDE.md`, the `harness/CLAUDE.md` row and the provider matrix here.
 
 ### Container Lifecycle
 
