@@ -1,6 +1,6 @@
 # java-docker notes
 
-Condensed from README.md Troubleshooting > java-docker; edit both.
+Condensed from docs/troubleshooting.md > java-docker; edit both.
 
 Quarkus dev mode binds `localhost` by default, so the host-published port
 8080 will not reach it even though `launch.sh` publishes it (on host

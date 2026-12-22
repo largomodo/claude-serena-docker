@@ -1,8 +1,8 @@
 # Android notes (android)
 
 The host adb server, Frida, mitmproxy, blutter and Unity sections mirror the
-`android:` Troubleshooting subsections in README.md; edit both. The React
-Native and REA tool sections are usage notes with no README counterpart.
+`android:` subsections in docs/troubleshooting.md; edit both. The React
+Native and REA tool sections are usage notes with no docs counterpart.
 
 **Host adb server.** The container has no devices and no privileges; adb and
 Frida reach devices through the host's adb server. init-workspace.sh starts a

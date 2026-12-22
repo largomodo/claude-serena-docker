@@ -85,11 +85,11 @@ instead.
 A visible mirror pointer (each notes file names its source; each mirrored
 source location names the notes file) is the cheapest edit-time guard for
 prose that is not machine-checked: ten variants' sheets are imported into
-every session while their source directories (README.md, resources/snippets)
+every session while their source directories (docs/, resources/snippets)
 are not, so an editor of either side needs a pointer to the other to keep
 them in sync.
 
-`android-notes.md` is a member of the mirrored set; its README counterparts are the `android:` Troubleshooting subsections.
+`android-notes.md` is a member of the mirrored set; its counterparts are the `android:` subsections of docs/troubleshooting.md.
 
 `android.md` uses a two-column Tools table with clustered multi-name rows: the format contract only requires backticked names in the first cell, and a third column pushes the sheet past the 400-token cap (800 combined with `base.md`) while two columns fit.
 
@@ -134,16 +134,16 @@ Notes-file source map (edit-time pointers only, not machine-checked):
 
 | Notes file | Mirrors |
 | --- | --- |
-| `java-docker-notes.md` | README.md Troubleshooting `java-docker:` subsections |
-| `gowin-notes.md` | README.md Troubleshooting `gowin:` subsections |
-| `kicad-notes.md` | README.md Troubleshooting `kicad:` subsections |
-| `java-angular-notes.md` | README.md Usage > 3. Launch java-angular caveat note and Persistence npm-cache bullet (no Troubleshooting entries exist) |
+| `java-docker-notes.md` | docs/troubleshooting.md `java-docker:` subsections |
+| `gowin-notes.md` | docs/troubleshooting.md `gowin:` subsections |
+| `kicad-notes.md` | docs/troubleshooting.md `kicad:` subsections |
+| `java-angular-notes.md` | docs/variants.md java-angular section and docs/persistence.md npm-cache bullet (no Troubleshooting entries exist) |
 | `snes-notes.md` | resources/snippets/snes/snes-analyze.sh usage text and resources/snippets/snes/CLAUDE.md (README.md has no snes content) |
-| `arduino-notes.md` | README.md Troubleshooting `arduino:` subsections |
-| `rea-notes.md` | README.md Troubleshooting `x86 / 68k / android:` subsections (one notes file staged by three variants) |
-| `c-kmod-notes.md` | README.md Usage > 3. Launch `--kmod` and `--pci-device` section and Troubleshooting `c-kmod:` subsections; staged by Dockerfile.c-kmod with c-kmod.md |
-| `android-notes.md` | README.md Troubleshooting `android:` subsections (host adb server and relay, frida-server and mitmproxy, blutter/Il2CppDumper/JADX timeouts); staged by Dockerfile.android with android.md |
-| `fnirsi1013d-notes.md` | README.md Usage > 3. Launch `--usb-disk` section and Troubleshooting `fnirsi1013d:` subsections; staged by Dockerfile.fnirsi1013d with fnirsi1013d.md |
+| `arduino-notes.md` | docs/troubleshooting.md `arduino:` subsections |
+| `rea-notes.md` | docs/troubleshooting.md `x86 / 68k / android:` subsections (one notes file staged by three variants) |
+| `c-kmod-notes.md` | docs/hardware-access.md `--kmod` and `--pci-device` section and docs/troubleshooting.md `c-kmod:` subsections; staged by Dockerfile.c-kmod with c-kmod.md |
+| `android-notes.md` | docs/troubleshooting.md `android:` subsections (host adb server and relay, frida-server and mitmproxy, blutter/Il2CppDumper/JADX timeouts); staged by Dockerfile.android with android.md |
+| `fnirsi1013d-notes.md` | docs/hardware-access.md `--usb-disk` section and docs/troubleshooting.md `fnirsi1013d:` subsections; staged by Dockerfile.fnirsi1013d with fnirsi1013d.md |
 
 Renaming or removing both machine-checked headings from a sheet does not silently disable the check: check-tools.sh treats zero checked tokens across all concatenated files as a failure and names the sheet responsible.
 

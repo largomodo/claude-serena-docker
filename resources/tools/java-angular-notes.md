@@ -1,6 +1,6 @@
 # java-angular notes
 
-Condensed from README.md Usage > 3. Launch (java-angular caveats note) and
+Condensed from docs/variants.md (java-angular section) and
 Persistence (npm cache); edit both.
 
 Dev server: `ng serve --host 0.0.0.0`; ports 4200/8080/5005 are published on

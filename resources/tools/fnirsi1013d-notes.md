@@ -1,6 +1,6 @@
 # fnirsi1013d notes
 
-Condensed from README.md Usage > `--usb-disk` and Troubleshooting > fnirsi1013d;
+Condensed from docs/hardware-access.md > `--usb-disk` and docs/troubleshooting.md > fnirsi1013d;
 edit both. Written around the FNIRSI-1013D tablet oscilloscope, an Allwinner
 F1C100S device that enumerates as USB mass storage `0483:5720` (SCSI model
 "F1C100S XiaoTaoQi Disk", about 922 MiB, one FAT partition).

@@ -1,6 +1,6 @@
 # arduino notes
 
-Condensed from README.md Troubleshooting > arduino; edit both.
+Condensed from docs/troubleshooting.md > arduino; edit both.
 
 Compile and upload: `arduino-cli compile -b arduino:avr:nano <sketch>` then
 `arduino-cli upload -p /dev/ttyUSB0 -b arduino:avr:nano <sketch>`. On

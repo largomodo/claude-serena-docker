@@ -70,4 +70,4 @@ Rules:
 
 ## Adding a harness
 
-The checklist lives in the root `README.md` (Architecture > Harness layout > Adding a harness). It names the three harness files, the `.gitignore` line and the hand-kept doc rows.
+The checklist lives in `docs/architecture.md` (Harness layout > Adding a harness). It names the three harness files, the `.gitignore` line and the hand-kept doc rows.

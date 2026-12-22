@@ -29,7 +29,7 @@
 # arduino-cli trails the upstream release train because apt tracks Ubuntu
 # updates with no checksum/ARG plumbing to maintain -- switch to the
 # upstream tarball only if a needed command is missing.
-# The ~775 MB figure is mirrored in the README.md Build note; edit both.
+# The ~775 MB figure is mirrored in docs/building.md; edit both.
 
 # Named for the toolchain (arduino-cli plus the arduino:avr core), not one
 # board: the core also builds for Uno, Mega and Pro Mini, so a

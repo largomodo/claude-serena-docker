@@ -136,7 +136,7 @@ harness_provision() {
 
     # A project configuration is read as OpenCode normally does. The provider
     # policy and the provider-level endpoints in the system file still apply,
-    # but a project file can change more (README OpenCode harness notes).
+    # but a project file can change more (docs/providers.md, OpenCode harness notes).
     if [ -f "$WORKSPACE_DIR/opencode.json" ]; then
         warn "$WORKSPACE_DIR/opencode.json exists -- a project configuration is read and can change settings the system file does not pin"
     fi

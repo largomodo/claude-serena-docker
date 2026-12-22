@@ -1,6 +1,6 @@
 # REA notes (x86, 68k, android)
 
-Mirrors the `x86 / 68k / android:` Troubleshooting subsections in README.md; edit both.
+Mirrors the `x86 / 68k / android:` subsections in docs/troubleshooting.md; edit both.
 
 REA (github.com/morluto/rea, npm `rea-agents`) is the MCP server `rea` and
 the `rea` CLI. Its native analysis engine is the baked Ghidra at

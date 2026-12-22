@@ -4,7 +4,7 @@
 # mass-storage disk: image and restore the disk, take its partitions and
 # filesystems apart without mounting, unpack and disassemble what is on it,
 # and build ARM payloads. The disk itself arrives through launch.sh
-# --usb-disk <vid:pid> as /dev/usbdisk (see README `--usb-disk`).
+# --usb-disk <vid:pid> as /dev/usbdisk (see docs/hardware-access.md).
 #
 # Key decisions:
 # - Every tool is an apt package: nothing here is version-sensitive enough to

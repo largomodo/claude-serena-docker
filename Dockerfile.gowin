@@ -3,7 +3,7 @@
 # for GW1NSR-4C (Tang Nano 4K) and compatible parts.
 # Proprietary EDA is required for encrypted IP cores (pragma protect); the OSS
 # flow covers all open HDL designs.
-# See README.md "Known Limitations and Gotchas" for USB and license notes.
+# See docs/troubleshooting.md (gowin entries) for USB and license notes.
 #
 # Key decisions:
 # - Full CDN URL stored as single ARG: Gowin filenames are hand-uploaded

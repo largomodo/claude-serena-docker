@@ -1,6 +1,6 @@
 # kicad notes
 
-Condensed from README.md Troubleshooting > kicad (each subsection below
+Condensed from docs/troubleshooting.md > kicad (each subsection below
 has a mirror there; edit both) and from the Dockerfile.kicad header
 comments.
 

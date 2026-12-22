@@ -650,7 +650,7 @@ check_publish_address() {
 # - APP_PORTS (java-docker: 8080; java-angular: 4200 8080): the application,
 #   published on CLAUDE_ENV_PUBLISH_ADDRESS when set (LAN access is an opt-in)
 #   and on 127.0.0.1 otherwise. 4200 is ng serve (requires --host 0.0.0.0 in
-#   the container, see README); 8080 is the Java backend. Testcontainers reaches
+#   the container, see docs/variants.md); 8080 is the Java backend. Testcontainers reaches
 #   inner mapped ports over the dev container's own loopback and needs no
 #   publishing; these ports exist so `mvn quarkus:dev` and `ng serve` can be
 #   reached from the host.
@@ -953,7 +953,7 @@ enable_serial_devices() {
 # Host adb server access for the android variant: no devices and no
 # capabilities. The container reaches the host's adb server through
 # host.docker.internal, which must be mapped explicitly on Linux. The host
-# server has to listen on the docker bridge (README android Troubleshooting).
+# server has to listen on the docker bridge (docs/troubleshooting.md, android entries).
 # A server bound with -L tcp:<docker0-ip>:5037 is reachable from every
 # container on the default bridge and adb has no client authentication, so
 # run it only for dynamic sessions and stop it with `adb kill-server`.

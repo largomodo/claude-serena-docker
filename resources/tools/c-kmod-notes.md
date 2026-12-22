@@ -1,6 +1,6 @@
 # c-kmod notes
 
-Condensed from README.md Usage > `--kmod` and `--pci-device` and Troubleshooting >
+Condensed from docs/hardware-access.md > `--kmod` and `--pci-device` and docs/troubleshooting.md >
 c-kmod; edit both. Written around the sc0710 capture-card driver
 (https://github.com/Nakildias/sc0710), whose checkout is the project directory.
 

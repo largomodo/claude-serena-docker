@@ -1,6 +1,6 @@
 # gowin notes
 
-Condensed from README.md Troubleshooting > gowin; edit both.
+Condensed from docs/troubleshooting.md > gowin; edit both.
 
 OSS flow command chain: `yosys` (`synth_gowin`) -> `nextpnr-himbaechel-gowin`/`nextpnr-gowin`
 with the GW1NSR-4C device string -> `gowin_pack` -> `openFPGALoader --cable
