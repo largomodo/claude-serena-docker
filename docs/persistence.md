@@ -24,6 +24,8 @@ What is persisted:
 - **OpenCode state** (`~/.config/opencode`, `~/.local/share/opencode`, `~/.local/state/opencode`, opencode harness; the three mounts under `.opencodeproject/.opencode/`) — `opencode.db` in the data directory holds sessions and saved credentials; `AGENTS.md` is regenerated from the image on each launch. The cache directory is not persisted, and the system file `/etc/opencode/opencode.json` (routing, provider policy, MCP registrations) lives in the container and is rewritten on every launch, so the gateway URL never enters the state folder
 - **Pi state** (`~/.pi/`, pi harness; `.piproject/.pi`) — sessions, settings (including the persisted `/model` choice), MCP registrations and the tool sheet `agent/APPEND_SYSTEM.md`, regenerated from the image on each launch
 
+MCP registrations follow the variant: the `kicad` and `rea` entries are registered on every launch of a variant that ships the server and removed on every launch of one that does not, so a project launched under several variants never keeps an entry for a missing binary. Servers you add yourself are not touched. The REA skill follows the same rule: copied on every launch of x86, 68k and android, removed on every launch of another variant.
+
 Not persisted on purpose: the REA skill under `~/.claude/skills/reverse-engineer-anything` (`~/.pi/agent/skills/` under pi) (x86, 68k, android) is re-copied from the image on every launch so it always matches the baked REA version, and REA's own cache/state under `~/.rea` is ephemeral (every analysis session is an ephemeral Ghidra project anyway).
 
 ## Implementation

@@ -206,6 +206,14 @@ harness_mcp_register() {
         }' --arg name "$name" --arg exposure "$exposure" --argjson cmd "$cmd_json" --argjson env "$env_json"
 }
 
+# harness_mcp_unregister <name>: drops mcp.servers.<name> from the system
+# file. That file lives in the container, not the state folder, so an entry of
+# another variant can only come from an earlier call in the same container.
+harness_mcp_unregister() {
+    # shellcheck disable=SC2016 # jq variables, not shell expansions
+    opencode_system_config_edit 'if .mcp.servers then del(.mcp.servers[$name]) else . end' --arg name "$1"
+}
+
 # harness_install_skill <dir>: copies a bundled skill directory into
 # ~/.config/opencode/skills on every launch so an image bump replaces the
 # persisted copy.
@@ -221,6 +229,25 @@ harness_install_skill() {
     else
         warn "skill copy failed -- copy $src to $dst manually"
     fi
+}
+
+# harness_uninstall_skill <name>: removes a bundled skill another variant
+# copied into ~/.config/opencode/skills, so the shared state folder does not keep a skill
+# whose tools this image lacks. An absent skill is success; a name with a slash
+# is refused, so only a direct child of the skills directory can go.
+harness_uninstall_skill() {
+    local name="$1" dst
+    case "$name" in
+        '' | . | .. | */*) return 1 ;;
+    esac
+    dst="$HOME_DIR/.config/opencode/skills/$name"
+    if [ -e "$dst" ]; then
+        if ! rm -rf "$dst"; then
+            return 1
+        fi
+        echo "  Removed $name skill from ~/.config/opencode/skills."
+    fi
+    return 0
 }
 
 # Value for `serena start-mcp-server --context`: Serena ships no OpenCode

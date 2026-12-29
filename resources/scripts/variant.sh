@@ -4,7 +4,7 @@
 # /usr/local/share/claude-env/variant.sh. Holds the variant dispatch table and
 # the MCP registration functions that depend on it, so the entrypoint and
 # mcp-reregister run the same registrations. Registration goes through the
-# harness hooks (harness_mcp_register, harness_install_skill,
+# harness hooks (harness_mcp_register, harness_mcp_unregister, harness_install_skill, harness_uninstall_skill,
 # harness_serena_context) that the caller sources from harness.sh first.
 #
 # No set -e, no exit and no output at source time: the file is sourced under
@@ -275,10 +275,24 @@ register_variant_mcps() {
     register_serena_mcp
     if [ "$REGISTER_KICAD_MCP" = true ]; then
         register_kicad_mcp
+    else
+        unregister_variant_mcp kicad
     fi
     if [ "$REGISTER_REA_MCP" = true ]; then
         register_rea_mcp
+    else
+        unregister_variant_mcp rea
     fi
+    return 0
+}
+
+# One state folder serves every variant of a project, so a kicad or rea entry
+# registered under another variant would point at a binary this image lacks.
+# Only these two image-owned names are ever removed; servers a user added are
+# not touched. Failure is a warn, as for a registration.
+unregister_variant_mcp() {
+    harness_mcp_unregister "$1" \
+        || warn "could not remove the $1 MCP entry left by another variant -- remove it in the agent's MCP settings"
     return 0
 }
 
@@ -295,6 +309,11 @@ install_variant_skills() {
         else
             warn "REA skill not found at $skill_src -- image built without install-rea.sh?"
         fi
+    else
+        # The state folder is shared across variants: a copy made under a REA
+        # variant would describe tools this image does not have.
+        harness_uninstall_skill "$(basename "$skill_src")" \
+            || warn "could not remove the $(basename "$skill_src") skill left by another variant"
     fi
     return 0
 }

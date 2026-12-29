@@ -2,7 +2,8 @@
 # Tests for the container half of the pi providers: pi_json_edit,
 # shellcheck disable=SC2034 # the GATEWAY_* variables are read by the sourced provider files
 # pi_drop_provider_state, the gateway models.json regeneration, overrides,
-# the duplicate-ID refusal and the gateway/openrouter provider sequence.
+# the duplicate-ID refusal, the gateway/openrouter provider sequence, the
+# default-model variables, the auth.json warning and harness_mcp_unregister.
 # Needs only bash and jq, no Docker daemon. Usage: tests/pi-container-providers.sh
 
 set -u
@@ -124,10 +125,92 @@ check "other default replaced" jqt '.defaultProvider == "gateway" and .defaultMo
 load openrouter
 check "openrouter provision succeeds" provider_container_provision > /dev/null
 check "gateway entry removed under openrouter" jqt '(.providers // {}) | has("gateway") | not' "$MODELS"
-check "gateway default moved to openrouter" jqt '.defaultProvider == "openrouter" and (has("defaultModel") | not)' "$SETTINGS"
+check "gateway default moved to openrouter" jqt '.defaultProvider == "openrouter"' "$SETTINGS"
+# shellcheck disable=SC2088 # a literal model ID, not a path
+check "alias default seeded after the gateway default" jqt '.defaultModel == "~anthropic/claude-sonnet-latest"' "$SETTINGS"
 echo '{"defaultProvider":"mine","defaultModel":"m"}' > "$SETTINGS"
 provider_container_provision > /dev/null
 check "user's own default left alone" jqt '.defaultProvider == "mine" and .defaultModel == "m"' "$SETTINGS"
+OPENROUTER_PI_MODEL=vendor/pinned
+provider_container_provision > /dev/null
+check "pin does not replace another provider's default" jqt '.defaultProvider == "mine" and .defaultModel == "m"' "$SETTINGS"
+check "ignored pin is reported" grep -q "OPENROUTER_PI_MODEL is ignored" "$TMP/warnings"
+unset OPENROUTER_PI_MODEL
+
+# --- openrouter default model ---
+fresh_home
+load openrouter
+check "openrouter provision on an empty state folder" provider_container_provision > /dev/null
+# shellcheck disable=SC2088 # a literal model ID, not a path
+check "alias default seeded" jqt '.defaultProvider == "openrouter" and .defaultModel == "~anthropic/claude-sonnet-latest"' "$SETTINGS"
+echo '{"defaultProvider":"openrouter","defaultModel":"saved/model","theme":"x"}' > "$SETTINGS"
+provider_container_provision > /dev/null
+check "saved /model choice kept without a pin" jqt '.defaultModel == "saved/model" and .theme == "x"' "$SETTINGS"
+echo '{"defaultModel":"saved/model"}' > "$SETTINGS"
+provider_container_provision > /dev/null
+check "saved model without a provider kept" jqt '.defaultProvider == "openrouter" and .defaultModel == "saved/model"' "$SETTINGS"
+OPENROUTER_PI_MODEL=vendor/pinned
+provider_container_provision > /dev/null
+check "pin replaces the saved model" jqt '.defaultProvider == "openrouter" and .defaultModel == "vendor/pinned"' "$SETTINGS"
+unset OPENROUTER_PI_MODEL
+echo 'broken' > "$SETTINGS"
+check "broken settings.json only warns under openrouter" provider_container_provision > /dev/null
+check "broken settings.json warning" grep -q "could not write the default model" "$TMP/warnings"
+
+# --- gateway default model pin ---
+fresh_home
+gateway_env
+load gateway
+GATEWAY_PI_MODEL=msg-a
+check "gateway provision with a pin" provider_container_provision > /dev/null
+check "gateway pin is the default" jqt '.defaultProvider == "gateway" and .defaultModel == "msg-a"' "$SETTINGS"
+unset GATEWAY_PI_MODEL
+provider_container_provision > /dev/null
+check "stored gateway default kept without a pin" jqt '.defaultModel == "msg-a"' "$SETTINGS"
+GATEWAY_PI_MODEL="chat-b[1m]"
+provider_container_provision > /dev/null
+check "gateway pin with glob characters" jqt '.defaultModel == "chat-b[1m]"' "$SETTINGS"
+GATEWAY_PI_MODEL=chat
+check_not "gateway pin outside the lists refused" provider_container_provision > /dev/null
+check "refused pin leaves the default" jqt '.defaultModel == "chat-b[1m]"' "$SETTINGS"
+unset GATEWAY_PI_MODEL
+
+# --- auth.json warning (harness_provision, every provider) ---
+fresh_home
+WORKSPACE_DIR="$TMP/ws"
+TEMPLATE_DIR="$TMP/tpl"
+mkdir -p "$WORKSPACE_DIR" "$TEMPLATE_DIR"
+echo sheet > "$TEMPLATE_DIR/claude-env.md"
+load openrouter
+echo '{}' > "$HOME_DIR/.pi/agent/auth.json"
+harness_provision > /dev/null
+check_not "empty auth.json is silent" grep -q "auth.json" "$TMP/warnings"
+echo '{"openrouter":{"key":"x"}}' > "$HOME_DIR/.pi/agent/auth.json"
+harness_provision > /dev/null
+check "stored credential warned about" grep -q "auth.json holds stored credentials" "$TMP/warnings"
+
+# --- harness_mcp_unregister ---
+fresh_home
+MCP="$HOME_DIR/.pi/agent/mcp.json"
+check "unregister with no mcp.json succeeds" harness_mcp_unregister rea
+check_not "unregister does not create mcp.json" test -e "$MCP"
+echo '{"mcpServers":{"serena":{"command":"serena"},"rea":{"command":"rea"},"mine":{"url":"https://x.example"}}}' > "$MCP"
+check "unregister removes the entry" harness_mcp_unregister rea
+check "only the named entry is gone" jqt '(.mcpServers | keys) == ["mine","serena"]' "$MCP"
+cp "$MCP" "$TMP/mcp.before"
+check "unregister of an absent entry succeeds" harness_mcp_unregister kicad
+check "absent entry leaves the file byte-identical" cmp -s "$MCP" "$TMP/mcp.before"
+
+# --- harness_uninstall_skill ---
+SKILLS="$HOME_DIR/.pi/agent/skills"
+mkdir -p "$SKILLS/reverse-engineer-anything/sub" "$SKILLS/mine"
+check "uninstall removes the skill" harness_uninstall_skill reverse-engineer-anything > /dev/null
+check_not "skill directory gone" test -e "$SKILLS/reverse-engineer-anything"
+check "other skill kept" test -d "$SKILLS/mine"
+check "uninstall of an absent skill succeeds" harness_uninstall_skill reverse-engineer-anything
+check_not "name with a slash refused" harness_uninstall_skill ../mine
+check_not "empty name refused" harness_uninstall_skill ""
+check "refusals removed nothing" test -d "$SKILLS/mine"
 
 echo "pi-container-providers: $PASS passed, $FAIL failed"
 if [ "$FAIL" -ne 0 ]; then exit 1; fi

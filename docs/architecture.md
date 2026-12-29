@@ -55,7 +55,9 @@ A harness is the agent CLI in the container. Image names derive from the directo
 - `container.sh`: container hooks, sourced by `init-workspace.sh` and `mcp-reregister`. Functions only, nothing runs at source time.
   - `harness_provision`: config setup and tool-sheet delivery; runs in the main shell and may `exit 1`.
   - `harness_mcp_register <name> <direct|deferred> [K=V ...] -- <cmd...>`: registers one MCP server.
+  - `harness_mcp_unregister <name>`: removes one MCP server's registration (the kicad or rea entry another variant left in the shared state folder).
   - `harness_install_skill <dir>`: copies a bundled skill into the harness's skills directory.
+  - `harness_uninstall_skill <name>`: removes a bundled skill another variant left in the shared state folder.
   - `harness_serena_context`: prints the value for `serena start-mcp-server --context`.
   - `harness_start_hint`: prints the command that starts a session.
 - `providers/<provider>.sh`: one file per provider, sourced by `launch.sh` on the host and by `init-workspace.sh` in the container (copied to `/usr/local/share/claude-env/providers/`). Functions only; the contract is in `harness/README.md`.

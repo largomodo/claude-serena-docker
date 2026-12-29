@@ -310,6 +310,13 @@ cell_pi_openrouter() {
     check_not "pi/openrouter: no OAuth token" e_has_name CLAUDE_CODE_OAUTH_TOKEN
     check_not "pi/openrouter: no gateway key" e_has_name GATEWAY_API_KEY
     check "pi/openrouter: image" test "$(image_arg)" = pi-env-c:latest
+    check_not "pi/openrouter: unset OPENROUTER_PI_MODEL not forwarded" e_has_name OPENROUTER_PI_MODEL
+
+    write_env 'OPENROUTER_PI_MODEL=vendor/pinned'
+    new_project
+    launch --harness pi c "$P"
+    assert_launched "pi/openrouter with a model"
+    check "pi/openrouter: .env model forwarded" test "$(forwarded_value OPENROUTER_PI_MODEL)" = vendor/pinned
 
     write_env
     drop_env_line OPENROUTER_API_KEY
@@ -530,6 +537,13 @@ cell_pi_gateway() {
     check "pi/gateway: PI_OFFLINE pair" e_has PI_OFFLINE=1
     check "pi/gateway: provider variable" e_has CLAUDE_ENV_PROVIDER=gateway
     check "pi/gateway: key from the shell value" test "$(forwarded_value GATEWAY_API_KEY)" = shell-gateway-secret
+    check_not "pi/gateway: unset GATEWAY_PI_MODEL not forwarded" e_has_name GATEWAY_PI_MODEL
+
+    write_env $'GATEWAY_MODELS=chat-a,chat-b\nGATEWAY_MESSAGES_MODELS=msg-a\nGATEWAY_PI_MODEL=msg-a'
+    new_project
+    launch --harness pi --provider gateway c "$P"
+    assert_launched "pi/gateway with a model"
+    check "pi/gateway: .env model forwarded" test "$(forwarded_value GATEWAY_PI_MODEL)" = msg-a
 
     write_env
     new_project

@@ -6,9 +6,9 @@ FROM agent-env-common:${BASE_TAG}
 
 # The pin is a Dockerfile ARG rather than a compose anchor because build.sh
 # builds this file with plain docker build, not compose (as SERENA_VERSION in
-# Dockerfile.base). The hook behaviour in container.sh depends on Pi 1.8.0
+# Dockerfile.base). The hook behaviour in container.sh depends on Pi 1.12.0
 # documentation, so the version is bumped deliberately.
-ARG PI_VERSION=1.8.0
+ARG PI_VERSION=1.12.0
 
 USER root
 # --ignore-scripts: the install runs as root over the whole dependency tree, so
@@ -42,9 +42,11 @@ LABEL claude-env.provider-api=1
 ENV HARNESS=pi HARNESS_CMD=pi PI_SKIP_VERSION_CHECK=1 CLAUDE_ENV_DEFAULT_PROVIDER=openrouter
 
 # The version check runs before the cleanup because a first run may create
-# ~/.pi; the image must not ship it (the launch mount supplies it).
+# ~/.pi; the image must not ship it (the launch mount supplies it). Pi also
+# leaves a Node compile cache in /tmp, named after the build UID; it is removed
+# so the image does not carry codeuser-owned files a UID remap would chown.
 USER codeuser
-RUN $HARNESS_CMD --version && rm -rf /home/codeuser/.pi
+RUN $HARNESS_CMD --version && rm -rf /home/codeuser/.pi /tmp/node-compile-cache
 
 # trafilatura default user agent: current Chrome major, looked up at build time
 # and written into the installed package. TRAFILATURA_UA_REFRESH is a

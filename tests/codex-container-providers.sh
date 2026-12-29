@@ -167,5 +167,16 @@ check_not "missing tool sheet is fatal" eval '( harness_provision ) > /dev/null 
 check "serena context" test "$(harness_serena_context)" = codex
 check "start hint" test "$(harness_start_hint)" = codex
 
+# --- harness_uninstall_skill ---
+SKILLS="$HOME_DIR/.codex/skills"
+mkdir -p "$SKILLS/reverse-engineer-anything/sub" "$SKILLS/mine"
+check "uninstall removes the skill" harness_uninstall_skill reverse-engineer-anything > /dev/null
+check_not "skill directory gone" test -e "$SKILLS/reverse-engineer-anything"
+check "other skill kept" test -d "$SKILLS/mine"
+check "uninstall of an absent skill succeeds" harness_uninstall_skill reverse-engineer-anything
+check_not "name with a slash refused" harness_uninstall_skill ../mine
+check_not "empty name refused" harness_uninstall_skill ""
+check "refusals removed nothing" test -d "$SKILLS/mine"
+
 echo "codex-container-providers: $PASS passed, $FAIL failed"
 if [ "$FAIL" -ne 0 ]; then exit 1; fi

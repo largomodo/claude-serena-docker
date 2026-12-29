@@ -70,6 +70,13 @@ harness_mcp_register() {
     codex mcp add "$name" "${env_args[@]}" -- "$@" >/dev/null 2>&1
 }
 
+# harness_mcp_unregister <name>: removes the registration so a server of
+# another variant does not stay in the shared state folder; the `|| true`
+# covers "no registration".
+harness_mcp_unregister() {
+    codex mcp remove "$1" >/dev/null 2>&1 || true
+}
+
 # harness_install_skill <dir>: copies a bundled skill directory into
 # ~/.codex/skills on every launch so an image bump replaces the persisted copy.
 harness_install_skill() {
@@ -84,6 +91,25 @@ harness_install_skill() {
     else
         warn "skill copy failed -- copy $src to $dst manually"
     fi
+}
+
+# harness_uninstall_skill <name>: removes a bundled skill another variant
+# copied into ~/.codex/skills, so the shared state folder does not keep a skill
+# whose tools this image lacks. An absent skill is success; a name with a slash
+# is refused, so only a direct child of the skills directory can go.
+harness_uninstall_skill() {
+    local name="$1" dst
+    case "$name" in
+        '' | . | .. | */*) return 1 ;;
+    esac
+    dst="$HOME_DIR/.codex/skills/$name"
+    if [ -e "$dst" ]; then
+        if ! rm -rf "$dst"; then
+            return 1
+        fi
+        echo "  Removed $name skill from ~/.codex/skills."
+    fi
+    return 0
 }
 
 # Value for `serena start-mcp-server --context`: Serena ships a codex context.

@@ -16,7 +16,9 @@ Staged as `/usr/local/share/claude-env/harness.sh` and sourced by `init-workspac
 | --- | --- | --- |
 | `harness_provision` | none | Config setup and tool-sheet delivery. Called as a plain statement in the main shell: it may `exit 1` (a missing tool sheet is fatal) and may arm an EXIT trap |
 | `harness_mcp_register` | `<name> <direct\|deferred> [K=V ...] -- <cmd...>` | Registers one MCP server so repeated calls converge on the new command. Exposure applies to harnesses that distinguish it |
+| `harness_mcp_unregister` | `<name>` | Removes one MCP server's registration; an absent registration is success. `variant.sh` calls it for `kicad` and `rea` on variants without them, because one state folder serves every variant |
 | `harness_install_skill` | `<dir>` | Copies a bundled skill directory into the harness's skills directory on every launch |
+| `harness_uninstall_skill` | `<name>` | Removes a bundled skill from the harness's skills directory; an absent skill is success. `variant.sh` calls it for the REA skill on variants without REA |
 | `harness_serena_context` | none | Prints the value for `serena start-mcp-server --context`: a Serena context name or an absolute file path |
 | `harness_start_hint` | none | Prints the command that starts a session |
 

@@ -43,6 +43,11 @@ harness_provision() {
     if [ -f "$WORKSPACE_DIR/.pi/settings.json" ] && jq -e '.defaultProvider' "$WORKSPACE_DIR/.pi/settings.json" >/dev/null 2>&1; then
         warn "$WORKSPACE_DIR/.pi/settings.json sets defaultProvider -- it overrides the provider chosen at launch"
     fi
+    # A credential stored by /login outranks the forwarded key, under every
+    # provider, and sits in the state folder on the host.
+    if [ -f "$HOME_DIR/.pi/agent/auth.json" ] && ! jq -e '. == {}' "$HOME_DIR/.pi/agent/auth.json" >/dev/null 2>&1; then
+        warn "$HOME_DIR/.pi/agent/auth.json holds stored credentials -- a stored credential outranks the forwarded key"
+    fi
 }
 
 # pi_json_edit <file> <jq filter> [jq args...]: applies the filter to the file
@@ -147,6 +152,23 @@ harness_mcp_register() {
     pi mcp add "$name" --exposure "$exposure" "${env_args[@]}" -- "$@" >/dev/null 2>&1
 }
 
+# harness_mcp_unregister <name>: removes the user-level entry so a server of
+# another variant does not stay in the shared state folder. An absent entry
+# (or an absent mcp.json) is success. The file is edited directly: the edit is
+# one key, and `pi mcp remove` reports an absent entry as a failure.
+harness_mcp_unregister() {
+    local name="$1" mcp="$HOME_DIR/.pi/agent/mcp.json"
+    if [ ! -f "$mcp" ]; then
+        return 0
+    fi
+    # shellcheck disable=SC2016 # jq variables, not shell expansions
+    if jq -e --arg n "$name" '(.mcpServers // {}) | has($n)' "$mcp" >/dev/null 2>&1; then
+        pi_json_edit "$mcp" 'del(.mcpServers[$n])' --arg n "$name"
+        return $?
+    fi
+    return 0
+}
+
 # harness_install_skill <dir>: copies a bundled skill directory into
 # ~/.pi/agent/skills on every launch so an image bump replaces the persisted
 # copy.
@@ -162,6 +184,25 @@ harness_install_skill() {
     else
         warn "skill copy failed -- copy $src to $dst manually"
     fi
+}
+
+# harness_uninstall_skill <name>: removes a bundled skill another variant
+# copied into ~/.pi/agent/skills, so the shared state folder does not keep a skill
+# whose tools this image lacks. An absent skill is success; a name with a slash
+# is refused, so only a direct child of the skills directory can go.
+harness_uninstall_skill() {
+    local name="$1" dst
+    case "$name" in
+        '' | . | .. | */*) return 1 ;;
+    esac
+    dst="$HOME_DIR/.pi/agent/skills/$name"
+    if [ -e "$dst" ]; then
+        if ! rm -rf "$dst"; then
+            return 1
+        fi
+        echo "  Removed $name skill from ~/.pi/agent/skills."
+    fi
+    return 0
 }
 
 # Value for `serena start-mcp-server --context`: Serena ships no Pi context,

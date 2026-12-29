@@ -213,6 +213,16 @@ printf 'not json' > "$SYS"
 check_not "invalid system file fails registration" harness_mcp_register serena direct -- cmd
 check "invalid file untouched by registration" test "$(cat "$SYS")" = "not json"
 
+# --- harness_mcp_unregister ---
+fresh_env
+load gateway
+check "unregister on an empty system file succeeds" harness_mcp_unregister rea
+harness_mcp_register serena direct -- serena start
+harness_mcp_register rea deferred -- rea mcp
+check "unregister removes the entry" harness_mcp_unregister rea
+check "only the named entry is gone" jqt '(.mcp.servers | keys) == ["serena"]'
+check "unregister of an absent entry succeeds" harness_mcp_unregister kicad
+
 # --- the three steps preserve each other's keys, in any order ---
 fresh_env
 gateway_env
@@ -225,6 +235,17 @@ harness_mcp_register serena direct -- serena start
 check "provision, provider and MCP keep each other's keys" jqt 'has("permissions") and has("providers") and has("model") and (.mcp.servers | has("serena")) and has("update")'
 harness_mcp_register rea deferred -- rea mcp
 check "MCP step preserves providers and policies" jqt '(.providers | has("gateway")) and (.policies | length) == 4'
+
+# --- harness_uninstall_skill ---
+SKILLS="$HOME_DIR/.config/opencode/skills"
+mkdir -p "$SKILLS/reverse-engineer-anything/sub" "$SKILLS/mine"
+check "uninstall removes the skill" harness_uninstall_skill reverse-engineer-anything > /dev/null
+check_not "skill directory gone" test -e "$SKILLS/reverse-engineer-anything"
+check "other skill kept" test -d "$SKILLS/mine"
+check "uninstall of an absent skill succeeds" harness_uninstall_skill reverse-engineer-anything
+check_not "name with a slash refused" harness_uninstall_skill ../mine
+check_not "empty name refused" harness_uninstall_skill ""
+check "refusals removed nothing" test -d "$SKILLS/mine"
 
 echo "opencode-container-providers: $PASS passed, $FAIL failed"
 if [ "$FAIL" -ne 0 ]; then exit 1; fi

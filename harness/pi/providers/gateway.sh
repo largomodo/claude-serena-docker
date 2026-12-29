@@ -9,7 +9,7 @@
 
 # Names whose shell values must win over .env.
 provider_host_source_names() {
-    printf '%s\n' GATEWAY_API_KEY GATEWAY_BASE_URL GATEWAY_MODELS GATEWAY_MESSAGES_MODELS
+    printf '%s\n' GATEWAY_API_KEY GATEWAY_BASE_URL GATEWAY_MODELS GATEWAY_MESSAGES_MODELS GATEWAY_PI_MODEL
 }
 
 # PI_OFFLINE=1 stops Pi's startup requests to pi.dev; no OpenRouter key is
@@ -21,7 +21,7 @@ provider_host_setup() {
         echo "Error: GATEWAY_MODELS and GATEWAY_MESSAGES_MODELS are both empty; set at least one (provider $PROVIDER)" >&2
         exit 1
     fi
-    FORWARD_NAMES+=(GATEWAY_API_KEY GATEWAY_BASE_URL GATEWAY_MODELS GATEWAY_MESSAGES_MODELS)
+    FORWARD_NAMES+=(GATEWAY_API_KEY GATEWAY_BASE_URL GATEWAY_MODELS GATEWAY_MESSAGES_MODELS GATEWAY_PI_MODEL)
     PROVIDER_ARGS+=(-e PI_OFFLINE=1)
 }
 
@@ -66,26 +66,31 @@ pi_gateway_write_models() {
 
 # The launch chose the gateway on the command line; a persisted default for
 # another provider would have no key, so it is replaced and its model dropped.
-# A missing default model becomes the first listed ID.
+# GATEWAY_PI_MODEL, when set, must be one of the listed IDs and becomes the
+# default on every launch; otherwise a stored default model is kept and a
+# missing one becomes the first listed ID.
 pi_gateway_write_settings() {
-    local settings="$HOME_DIR/.pi/agent/settings.json" first
-    first=$(printf '%s\n%s\n' "$(pi_split_ids "${GATEWAY_MODELS:-}")" "$(pi_split_ids "${GATEWAY_MESSAGES_MODELS:-}")" | sed -n '/./{p;q}')
+    local settings="$HOME_DIR/.pi/agent/settings.json" ids first pin="${GATEWAY_PI_MODEL:-}"
+    ids=$(printf '%s\n%s\n' "$(pi_split_ids "${GATEWAY_MODELS:-}")" "$(pi_split_ids "${GATEWAY_MESSAGES_MODELS:-}")" | sed '/^$/d')
+    first=$(printf '%s\n' "$ids" | sed -n '1p')
+    if [ -n "$pin" ] && ! printf '%s\n' "$ids" | grep -Fxq -- "$pin"; then
+        echo "  Error: GATEWAY_PI_MODEL is not one of the IDs in GATEWAY_MODELS or GATEWAY_MESSAGES_MODELS"
+        return 1
+    fi
     # shellcheck disable=SC2016 # jq variables, not shell expansions
     pi_json_edit "$settings" '
         (if .defaultProvider != "gateway" then (.defaultProvider = "gateway" | del(.defaultModel)) else . end)
-        | (if .defaultModel then . else (.defaultModel = $first) end)' --arg first "$first"
+        | (if $pin != "" then .defaultModel = $pin
+           elif .defaultModel then .
+           else .defaultModel = $first end)' --arg first "$first" --arg pin "$pin"
 }
 
 # enabledModels patterns saved under another provider can hide the gateway's
-# models; a stored credential in auth.json outranks the forwarded key. Neither
-# proves a conflict, so both are warnings.
+# models. That does not prove a conflict, so it is a warning.
 pi_gateway_warn_conflicts() {
     local agent="$HOME_DIR/.pi/agent"
     if jq -e 'has("enabledModels")' "$agent/settings.json" >/dev/null 2>&1; then
         warn "$agent/settings.json has enabledModels -- patterns saved under another provider may hide the gateway's models"
-    fi
-    if [ -f "$agent/auth.json" ] && ! jq -e '. == {}' "$agent/auth.json" >/dev/null 2>&1; then
-        warn "$agent/auth.json holds stored credentials -- a stored credential outranks the forwarded gateway key"
     fi
     return 0
 }

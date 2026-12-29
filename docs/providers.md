@@ -26,7 +26,7 @@ OPENROUTER_API_KEY=your-key-here
 
 `launch.sh --harness pi` forwards the key into the container; a shell-exported value wins over `.env`, as for the Claude token. Never run `/login` inside the container: the key arrives through the environment, and Pi has no permission layer, so every process in the container can read it. Set a spending limit on the key. `launch.sh` warns when the key is empty.
 
-Pi has no image default model. With only `OPENROUTER_API_KEY` set, Pi starts on the `openrouter` provider; pick the model with `/model` (or `pi --model openrouter/<id>`). The choice persists per project in `.piproject/.pi/agent/settings.json`.
+With only `OPENROUTER_API_KEY` set, Pi starts on the `openrouter` provider with the `~anthropic/claude-sonnet-latest` alias as its default model, so the first prompt works without `/model`. Pick another model with `/model` (or `pi --model openrouter/<id>`); a choice saved there persists per project in `.piproject/.pi/agent/settings.json` and is kept on later launches. `OPENROUTER_PI_MODEL` in `.env` names the default instead and is written on every launch, replacing a saved choice.
 
 Variables read from `.env` (or the shell; a shell value wins). `launch.sh` forwards only the variables of the selected provider, by name (`-e NAME`), so no value appears on the `docker run` argument list. `.env.example` lists the same names with empty values; copy it to `.env`.
 
@@ -37,11 +37,13 @@ Variables read from `.env` (or the shell; a shell value wins). `launch.sh` forwa
 | `GATEWAY_BASE_URL` | Gateway root, no trailing slash and no `/v1`; each harness appends its own suffix. Lives in `.env` only and is never printed | claude/gateway |
 | `GATEWAY_MODELS` | Comma-separated model IDs served on the Chat Completions route | pi/gateway, opencode/gateway |
 | `GATEWAY_MESSAGES_MODELS` | Comma-separated model IDs served on the Messages route | pi/gateway, opencode/gateway |
+| `GATEWAY_PI_MODEL` | Default model Pi uses on the gateway, one of the listed IDs, written on every launch; empty keeps the stored default, else the first listed ID | pi/gateway |
 | `GATEWAY_CODEX_MODEL` | Model Codex uses on the gateway | codex/gateway |
 | `GATEWAY_OPENCODE_MODEL` | Startup model OpenCode uses on the gateway, as `gateway/<id>` or `gateway-messages/<id>`; defaults to the first Messages ID, else the first Chat Completions ID | opencode/gateway |
 | `GATEWAY_{FABLE,OPUS,SONNET,HAIKU,SUBAGENT}_MODEL` | Model per Claude Code role | claude/gateway |
 | `OPENROUTER_API_KEY` | OpenRouter key | claude/openrouter, pi/openrouter, codex/openrouter, opencode/openrouter (required) |
 | `OPENROUTER_{FABLE,OPUS,SONNET,HAIKU,SUBAGENT}_MODEL` | Model per Claude Code role; defaults to the `~anthropic/claude-*-latest[1m]` aliases | claude/openrouter |
+| `OPENROUTER_PI_MODEL` | Default model Pi uses on OpenRouter, written on every launch; empty keeps a model saved with `/model`, else seeds the `~anthropic/claude-sonnet-latest` alias | pi/openrouter |
 | `OPENROUTER_CODEX_MODEL` | Model Codex uses on OpenRouter; defaults to the `~openai/gpt-sol-latest` alias | codex/openrouter |
 | `OPENROUTER_OPENCODE_MODEL` | Startup model OpenCode uses on OpenRouter; defaults to `openrouter/~anthropic/claude-sonnet-latest` | opencode/openrouter |
 
@@ -87,9 +89,9 @@ The claude/gateway cell applies the OpenRouter guide's variables to the company 
 ## Pi harness notes
 
 - Pi reaches models through `gateway` or `openrouter` (default); see Credentials above for the variables and `/model`.
-- The `gateway` entry in `~/.pi/agent/models.json` is image-owned and regenerated on every launch, so edits there are overwritten. Tune models in `~/.pi/agent/gateway-model-overrides.json` instead: an object keyed by model ID, merged over each generated entry. Pi's defaults are conservative: 128k context and no reasoning until an override sets them.
+- The `gateway` entry in `~/.pi/agent/models.json` is image-owned and regenerated on every launch, so edits there are overwritten. Tune models in `~/.pi/agent/gateway-model-overrides.json` instead: an object keyed by model ID, merged over each generated entry. Pi's defaults are conservative: 128k context and no reasoning until an override sets them. Example: `{"model-id": {"contextWindow": 400000, "maxTokens": 64000, "reasoning": true}}`.
 - The key is never written to the state folder: `models.json` holds the literal string `$GATEWAY_API_KEY`. A broken `models.json` stops a gateway launch and only warns under openrouter; a model ID listed in both `GATEWAY_MODELS` and `GATEWAY_MESSAGES_MODELS` is an error.
-- On a provider switch Pi's `settings.json` `defaultProvider`/`defaultModel` are handled so a stale default does not point at a provider the session is not using; pick the model again with `/model`.
+- On a provider switch Pi's `settings.json` `defaultProvider`/`defaultModel` are handled so a stale default does not point at a provider the session is not using: the default model becomes `GATEWAY_PI_MODEL` or the first listed ID under gateway, and `OPENROUTER_PI_MODEL` or the alias under openrouter. A default set to a provider of your own is left alone under openrouter, and `OPENROUTER_PI_MODEL` is then ignored with a warning.
 - A5 result (stub gateway): the anthropic-messages base URL is the gateway root without `/v1` and Pi then POSTs `/v1/messages`; `authHeader` is true for both routes. The Chat Completions route sends only `Authorization`; the Messages route also sends `x-api-key` (Pi's Anthropic client sets it from the same gateway key). The gateway receives the key in both headers, so `tests/cell-request-shape.sh --model <messages ID> pi gateway` requires `Authorization` on that route and allows `x-api-key`; every other cell still requires its absence.
 - Pi has no permission layer: it runs every tool call without confirmation, and the OpenRouter key is readable by every process in the container. Use a key with a spending limit.
 - A trusted project's own `.pi/APPEND_SYSTEM.md` replaces the image's tool sheet, and a `serena` entry in the project's `.pi/mcp.json` replaces the registered one; `init-workspace.sh` warns at launch when either exists.
