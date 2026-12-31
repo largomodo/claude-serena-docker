@@ -26,7 +26,7 @@ Per-variant behaviour that does not fit the variant table in the [README](../REA
 
 Each variant auto-detects source files on startup and initializes the Serena project index. Detection uses first-match-wins — in a multi-language project, only the first detected language is indexed. Binary analysis variants (x86, snes, android) skip Serena project creation. The java-angular variant is an exception: it collects every detected language into one polyglot Serena project instead of stopping at the first match.
 
-Detection order varies by variant — see the variant table in the [README](../README.md#variants).
+Detection order varies by variant; see the table above.
 
 If no source files are detected, or you need a different language than the one auto-detected, create the project manually:
 ```bash

@@ -1,7 +1,8 @@
 # Dockerfile.base -- shared infrastructure layer for all claude-env variants.
-# Builds agent-env-common:<tag>, the harness-free layer under every
-# <harness>-env-base image (harness/<name>/Dockerfile). Variant Dockerfiles
-# (Dockerfile.<variant>) FROM the harness base and add domain-specific toolchains.
+# Builds agent-env-common:<tag>, the harness-free layer under every image.
+# Variant Dockerfiles (Dockerfile.<variant>) build FROM it and add
+# domain-specific toolchains (agent-env-<variant>); harness/<name>/Dockerfile
+# then adds the harness on top of a variant (<harness>-env-<variant>).
 FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -55,8 +56,8 @@ RUN apt-get update && \
     imagemagick \
     # rsvg-convert is magick's SVG delegate; without it magick fails on every SVG and
     # `dot -Tsvg` output cannot be rasterized. It lives in base, not Dockerfile.kicad,
-    # because the broken delegate belongs to the base image's magick and affects all 14
-    # variants (about 6 MB).
+    # because the broken delegate belongs to the base image's magick and affects every
+    # variant (about 6 MB).
     librsvg2-bin \
     ffmpeg \
     net-tools \
@@ -115,7 +116,7 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/b
 # Isolated venv keeps cli-tools dependencies separate from Serena to prevent conflicts.
 # trafilatura replaces the built-in WebFetch tool (denied by the harness settings, e.g. harness/claude/managed-settings.json):
 # `trafilatura -u <url> --markdown` extracts main text locally with no summarizing model.
-# Unpinned on purpose: every build takes the latest release; trafilatura-ua.sh (further
+# Unpinned on purpose: every uncached build (./build.sh --refresh) takes the latest release; trafilatura-ua.sh (further
 # down) patches one line of it and fails the build loudly if that line ever moves.
 RUN mkdir -p /opt/cli-tools && \
     uv venv /opt/cli-tools/.venv && \
@@ -185,10 +186,10 @@ COPY resources/scripts/entrypoint.sh /usr/local/bin/claude-env-entrypoint
 RUN chmod 0755 /usr/local/bin/claude-env-entrypoint
 
 # trafilatura-ua.sh is only COPYed here: each harness Dockerfile runs it as its
-# last step. The step re-runs on every build (build.sh passes the epoch as the
-# cache-buster), so running it in this image would give it a new ID every build
-# and invalidate every harness layer above it. A COPY layer is keyed on file
-# content, so it does not bust the cache.
+# last step. The step re-runs once a month (build.sh passes the year and month
+# as the cache-buster), so running it in this image would give it a new ID each
+# time and invalidate every variant layer above it. A COPY layer is keyed on
+# file content, so it does not bust the cache.
 COPY resources/scripts/trafilatura-ua.sh /usr/local/bin/trafilatura-ua.sh
 # check-tools.sh stays in the final image: every variant build and
 # the runtime diagnostic `check-tools.sh /usr/local/share/claude-env/claude-env.md` call it.

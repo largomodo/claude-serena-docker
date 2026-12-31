@@ -33,7 +33,7 @@ Serena is already registered as an MCP server, and its dashboard is at the URL t
 <summary>What the three commands do</summary>
 
 - `cp .env.example .env`: `.env` holds provider credentials and optional port settings. It is gitignored. Without `CLAUDE_CODE_OAUTH_TOKEN`, Claude Code asks you to log in on first launch.
-- `./build.sh latest java`: builds three images in order, `agent-env-common`, `claude-env-base` and `claude-env-java`, all tagged `latest`. Your UID and GID are baked in so files in the project stay yours.
+- `./build.sh latest java`: builds the images in order: `agent-env-common` (shared base), `agent-env-java` (the java toolchain, no agent), `claude-env-install` (Claude Code installed once, to be copied from) and `claude-env-java` (Claude Code on top), all tagged `latest`. Your UID and GID are baked in so files in the project stay yours.
 - `./launch.sh java <path>`: runs `claude-env-java` with `<path>` mounted at `/workspace` and the state folder `<path>/.claudeproject/` mounted over the agent's configuration directories.
 
 </details>
@@ -96,9 +96,11 @@ Only the selected provider's variables are passed to the container, and a projec
 ```bash
 ./build.sh [--harness <name>] [tag]             # all 15 variants
 ./build.sh [--harness <name>] [tag] <variant>   # one variant
+./build.sh --refresh [...]                      # rebuild without the build cache (apt and base-image updates)
+./build.sh --refresh-harness [...]              # re-run only the harness install (updates Claude Code)
 ```
 
-A single positional argument is the tag, not a variant: `./build.sh java` builds every variant with the tag `java`. Use `./build.sh latest java` for the java variant. Build steps and version pins are in [docs/building.md](docs/building.md).
+A single positional argument is the tag, not a variant: `./build.sh java` builds every variant with the tag `java`. Use `./build.sh latest java` for the java variant. Build steps, the build cache and refresh switches, migration from the older layout and version pins are in [docs/building.md](docs/building.md).
 
 ### Launch
 
@@ -168,7 +170,7 @@ More entries, including the variant-specific ones, are in [docs/troubleshooting.
 - [docs/providers.md](docs/providers.md): credentials, routing rules, notes for Pi, Codex and OpenCode
 - [docs/variants.md](docs/variants.md): full variant table, language detection, java-docker and java-angular notes
 - [docs/hardware-access.md](docs/hardware-access.md): `--raw-io`, `--kmod` with `--pci-device`, `--usb-disk`
-- [docs/building.md](docs/building.md): build steps and version pins
+- [docs/building.md](docs/building.md): build steps, build cache and refresh switches, migration from the older layout, version pins
 - [docs/persistence.md](docs/persistence.md): what is kept and where
 - [docs/multi-user-macos.md](docs/multi-user-macos.md): shared machines, rootless Docker, macOS
 - [docs/troubleshooting.md](docs/troubleshooting.md): symptoms and fixes
@@ -177,10 +179,10 @@ More entries, including the variant-specific ones, are in [docs/troubleshooting.
 ## Tests
 
 ```bash
-./tests/launch-providers.sh             # launcher, no Docker daemon needed
+./tests/launch-providers.sh             # launcher and build.sh, no Docker daemon needed
 ./tests/portability-lint.sh             # bash 3.2 rules for the host scripts
 ./tests/pi-container-providers.sh       # likewise codex- and opencode-
-./tests/entrypoint-remap.sh             # needs the built claude-env-c image
+./tests/entrypoint-remap.sh             # needs the built claude-env-c image (and agent-env-c for the layer check)
 ./tests/cell-request-shape.sh <harness> <provider>   # needs built images
 ```
 

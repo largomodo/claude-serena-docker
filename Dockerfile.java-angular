@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=claude-env-base
+ARG BASE_IMAGE=agent-env-common
 ARG BASE_TAG=latest
 FROM ${BASE_IMAGE}:${BASE_TAG}
 
@@ -6,7 +6,7 @@ FROM ${BASE_IMAGE}:${BASE_TAG}
 # Angular+Java work (ng serve on 4200 proxying /api to a backend on 8080).
 # The Java toolchain is the shared install scripts under
 # resources/snippets/shared invoked with the anchor's pins, rather than
-# layering FROM <harness>-env-java: java-docker already can't inherit from
+# layering FROM agent-env-java: java-docker already can't inherit from
 # both java and image-dev, so layering here would make this file an
 # inconsistent exception -- the flat one-Dockerfile-per-variant convention
 # holds.

@@ -7,9 +7,10 @@
 # Layer order: the stable, heavy layers (apt, JDK, Ghidra, REA) come first so
 # an android pin bump reuses them from cache; each downloaded artifact has its
 # own RUN so a sha256 mismatch names the single failing step; the check-tools
-# concat RUN is last, after USER and every ENV, so it validates the final
-# environment the agent sees.
-ARG BASE_IMAGE=claude-env-base
+# concat RUN is last, after USER and every ENV, so it validates the variant's
+# complete environment (the harness layers come later and add no sheet-listed
+# tool or variable).
+ARG BASE_IMAGE=agent-env-common
 ARG BASE_TAG=latest
 FROM ${BASE_IMAGE}:${BASE_TAG}
 

@@ -1,8 +1,21 @@
-# harness/opencode/Dockerfile -- OpenCode coding agent on top of agent-env-common.
-# Builds opencode-env-base:<tag>; Dockerfile.<variant> images FROM it when built
-# with ./build.sh --harness opencode.
+# harness/opencode/Dockerfile -- OpenCode coding agent as the top layers of a
+# variant image. Builds opencode-env-<variant>:<tag> FROM
+# agent-env-<variant>:<tag> when built with ./build.sh --harness opencode.
+#
+# Three stages: `install` downloads and verifies the release once on
+# agent-env-common and is built on its own as ${INSTALL_IMAGE}; `installed` is
+# that image; the final stage copies the binary from `installed` into the
+# variant named by VARIANT_IMAGE. One download serves every variant of a build,
+# and an OpenCode bump rebuilds the install image and the final-stage layers,
+# never a variant layer.
+# BASE_TAG is the one tag of all three images (common, install, variant). The
+# VARIANT_IMAGE default only lets the file build without build.sh; the result
+# then carries the harness on agent-env-common, with no variant.
 ARG BASE_TAG=latest
-FROM agent-env-common:${BASE_TAG}
+ARG VARIANT_IMAGE=agent-env-common
+ARG INSTALL_IMAGE=opencode-env-install
+
+FROM agent-env-common:${BASE_TAG} AS install
 
 # The pins are Dockerfile ARGs rather than compose anchors because build.sh
 # builds this file with plain docker build, not compose (as PI_VERSION in
@@ -30,12 +43,27 @@ RUN set -eu; \
     install -m 0755 "$tmp/opencode" /usr/local/bin/opencode; \
     rm -rf "$tmp"
 
+# The final stage copies from the tagged image of the install stage, not from
+# the stage itself: build.sh builds opencode-env-install:<tag> first (--target
+# install). With a stage reference a rebuilt install stage would not reach the
+# final images, because their cached layers match on the unchanged build
+# definition; an image reference changes with the image.
+FROM ${INSTALL_IMAGE}:${BASE_TAG} AS installed
+
+FROM ${VARIANT_IMAGE}:${BASE_TAG}
+
+# Every variant image ends as USER codeuser.
+USER root
+
+# A regular file, root-owned and 0755 as the install stage left it.
+COPY --from=installed /usr/local/bin/opencode /usr/local/bin/opencode
+
 # /etc/opencode holds the image-owned system configuration init-workspace.sh
 # rewrites on every launch. The three mount targets are created here, and
 # their parents are chowned non-recursively so Docker does not create
 # root-owned mount-target parents (pattern of Dockerfile.java-docker). A
-# recursive chown would re-own the root-owned trees under ~/.local (the claude
-# binary tree in other harnesses' images) and undo the cheap UID remap.
+# recursive chown would copy every tree a variant put under ~/.local or
+# ~/.config into this layer, and re-own any root-owned tree among them.
 RUN mkdir -p /etc/opencode /home/codeuser/.config/opencode /home/codeuser/.local/share/opencode /home/codeuser/.local/state/opencode && \
     chown codeuser:codeuser /etc/opencode /home/codeuser/.config /home/codeuser/.config/opencode \
         /home/codeuser/.local /home/codeuser/.local/share /home/codeuser/.local/share/opencode \
@@ -74,8 +102,8 @@ RUN $HARNESS_CMD --version && \
 
 # trafilatura default user agent: current Chrome major, looked up at build time
 # and written into the installed package. TRAFILATURA_UA_REFRESH is a
-# cache-buster (build.sh passes the epoch) so this layer re-runs on every
-# build; it sits last so only this cheap layer re-runs.
+# cache-buster: build.sh passes the year and month, so this layer re-runs once
+# a month.
 # TRAFILATURA_UA_PATCH=skip builds without the patch if upstream changes the
 # line before trafilatura-ua.sh is updated.
 ARG TRAFILATURA_UA_REFRESH=0

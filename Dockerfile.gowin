@@ -19,7 +19,7 @@
 # - /opt/gowin-eda/Programmer/bin in PATH: Programmer binary is bundled inside
 #   the EDA tarball; openFPGALoader is the primary flashing tool.
 
-ARG BASE_IMAGE=claude-env-base
+ARG BASE_IMAGE=agent-env-common
 ARG BASE_TAG=latest
 FROM ${BASE_IMAGE}:${BASE_TAG}
 

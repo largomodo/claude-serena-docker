@@ -2,11 +2,11 @@
 
 ## Overview
 
-A harness is the agent CLI that runs inside the container (Claude Code, Pi). `agent-env-common` (built from `Dockerfile.base`) carries everything harness-independent; `harness/<name>/Dockerfile` adds one CLI on top, and the variant Dockerfiles build on that. The root `README.md` covers usage and the Adding a harness checklist; this file holds the contracts a harness author needs.
+A harness is the agent CLI that runs inside the container (Claude Code, Pi, Codex, OpenCode). `agent-env-common` (built from `Dockerfile.base`) carries everything harness-independent; the variant Dockerfiles build on it without a harness (`agent-env-<variant>`), and `harness/<name>/Dockerfile` adds one CLI as the top layers of a variant image. The root `README.md` covers usage; the Adding a harness checklist is in `docs/architecture.md`; this file holds the contracts a harness author needs.
 
 ## Identity
 
-A harness is identified by its directory name alone: image prefix `<name>-env` (`<name>-env-base`, `<name>-env-<variant>`), state folder `.<name>project/`, image `ENV HARNESS=<name>`. No table in code maps names to anything. `build.sh` accepts a name when `harness/<name>/Dockerfile` exists, `launch.sh` when `harness/<name>/host.sh` exists, and both generate the harness list in their usage text from the directories. The names must match `^[a-z0-9][a-z0-9-]*$`.
+A harness is identified by its directory name alone: image prefix `<name>-env` (`<name>-env-<variant>`, and `<name>-env-install`, the image the CLI is copied from), state folder `.<name>project/`, image `ENV HARNESS=<name>`. No table in code maps names to anything. `build.sh` accepts a name when `harness/<name>/Dockerfile` exists, `launch.sh` when `harness/<name>/host.sh` exists, and both generate the harness list in their usage text from the directories. The names must match `^[a-z0-9][a-z0-9-]*$`.
 
 ## Container hooks (`container.sh`)
 
@@ -59,14 +59,18 @@ Rules:
 
 - `/usr/local/share/claude-env/root-mode.env` is optional: `NAME=VALUE` lines (blank and `#` lines ignored) that `claude-env-entrypoint` exports in root mode only, that is on a rootless daemon where the session runs as container root. claude ships `IS_SANDBOX=1` because Claude Code refuses `--dangerously-skip-permissions` as root without it. A rootless daemon implies root mode because host-owned bind mounts appear as 0:0 there and `codeuser` could not write them. The other harnesses ship none.
 - Files a harness Dockerfile stages into `/usr/local/share/claude-env` are root-owned and world-readable (plain `COPY`, no `--chown`); the directory itself stays codeuser-owned because every variant's last RUN writes `claude-env.md` there.
-- Trees written at runtime stay codeuser-owned (`/etc/codex`, `/etc/opencode`, home with `~/.cache`, `~/.local`, `~/.config`). A harness's large read-only install tree is root-owned in its own Dockerfile (claude: `~/.local/share/claude`) so the entrypoint's UID remap, which re-owns every file the old UID owns outside the mounts, stays cheap. Root-owning runs in the last stage that touches the tree: a later recursive chown undoes it.
+- Trees written at runtime stay codeuser-owned (`/etc/codex`, `/etc/opencode`, home with `~/.cache`, `~/.local`, `~/.config`). A harness's large read-only install tree is root-owned in its own Dockerfile (claude: `~/.local/share/claude`) so the entrypoint's UID remap, which re-owns every file the old UID owns outside the mounts, stays cheap. The owner is set in the install stage, in the `RUN` that creates the tree: `COPY --from` keeps it, and a `chown` in a later layer or in the final stage would store the tree a second time.
 - A harness whose binary stays read-only at runtime sets its updater off (claude: `DISABLE_AUTOUPDATER=1`), since root ownership would otherwise make an in-place update fail.
 
 ## Rules
 
 - Under `set -e` in the callers, a conditional is `if/then/fi`, never a trailing `[ ... ] && ...` (a false test would abort the shell).
 - The `$HARNESS_CMD --version` build step runs before the cleanup of any state it creates, and the image ships none of that state: the launch mounts supply it.
-- The `trafilatura-ua.sh` step is last in the Dockerfile. Its `TRAFILATURA_UA_REFRESH` cache-buster forces the layer to re-run on every build; anything after it would re-run too.
+- The `trafilatura-ua.sh` step is last in the Dockerfile. Its `TRAFILATURA_UA_REFRESH` cache-buster (the year and month, from `build.sh`) makes the layer re-run once a month; anything after it would re-run too.
+- The final stage copies from the install image (`COPY --from=installed`, a `FROM ${INSTALL_IMAGE}` stage), never from the `install` stage directly: with a stage reference a rebuilt install stage (`./build.sh --refresh-harness`) does not reach the final images, because their cached layers match on the unchanged build definition.
+- `COPY --from` rules for the final stage: a link given as the source arrives as a regular file, so CLI links are created with `ln -s`; files keep their owner, but the destination directory and missing parents are created `root:root`, so directories the harness writes at runtime are created and chowned explicitly; an `ARG` does not cross a `FROM`, so an `ARG` the final stage uses is declared in that stage.
+- The final stage runs on every variant: it must not assume which of `~/.local`, `~/.config` or `/opt/node` a variant created, and chowns shared parents non-recursively. Cleanup after the version check removes only what the harness's own run created (pi deletes only codeuser's entries in `/tmp/node-compile-cache`, which x86, 68k and android ship root-owned).
+- `build.sh` builds the Dockerfile in two ways: once with `--target install` tagged `<name>-env-install:<tag>`, then once per variant with `BASE_TAG`, `VARIANT_IMAGE=agent-env-<variant>`, `INSTALL_IMAGE`, `TRAFILATURA_UA_REFRESH` and `TRAFILATURA_UA_PATCH`. The stage name `install` and these `ARG` names are fixed.
 - `launch.sh` re-derives `HARNESS` and `PROVIDER` from the command line after sourcing `.env`; a `HARNESS` or `PROVIDER` line in `.env` cannot change the launch.
 - Sheets, notes and variant Dockerfiles are harness-neutral; they use `$HARNESS_CMD`, `mcp-reregister` and `.${HARNESS}project`, so a new harness needs no change there.
 

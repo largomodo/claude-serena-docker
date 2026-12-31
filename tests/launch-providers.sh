@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Host-side test for the provider plumbing in launch.sh and the harness provider
-# files. Needs no Docker daemon: a fake `docker` first on PATH answers
-# `image inspect`, `info`, `compose version` and `buildx version`, and records the
+# files, and for build.sh (step order, image names, variant list, refresh
+# switches). Needs no Docker daemon: a fake `docker` first on PATH answers
+# `image inspect`, `info`, `compose version`, `compose config --services` and
+# `buildx version`, and records the
 # `docker run`, `docker build` and `docker compose build` argument vectors. Runs a
 # temp copy of launch.sh, build.sh, darwin-variants.sh and harness/ with a fixture
 # .env of fake values and never reads the repository's .env. Launches use variant
@@ -88,6 +90,16 @@ case "$1" in
     compose)
         case "$2" in
             version) exit "${FAKE_COMPOSE_STATUS:-0}" ;;
+            # `compose config --services`: the variant list build.sh reads,
+            # deliberately unsorted. FAKE_SERVICES replaces it (also with the
+            # empty string); FAKE_CONFIG_STATUS is the exit status.
+            config)
+                printf '%s' "${FAKE_SERVICES-x86
+c
+java
+}"
+                exit "${FAKE_CONFIG_STATUS:-0}"
+                ;;
             build) printf '%s\0' "compose" "$@" "--END--" >> "$FAKE_BUILD_FILE" ;;
         esac
         exit 0
@@ -240,6 +252,20 @@ dir_empty() { [ -z "$(ls -A "$1")" ]; }
 image_arg() { vec_tokens | tail -n 1; }
 build_tokens() { tr '\0' '\n' < "$BUILD_FILE"; }
 build_has() { build_tokens | grep -qxF -- "$1"; }
+# One line per recorded build vector, tokens joined and wrapped by single
+# spaces (no token holds one), so " <token> " matches a whole token.
+build_vectors() {
+    build_tokens | awk '$0 == "--END--" { print line " "; line = ""; next } { line = line " " $0 }'
+}
+# build_vec_count <selector>: the number of vectors holding the selector token.
+build_vec_count() { build_vectors | grep -cF -- " $1 "; }
+# build_vec_has <selector> <token>: some vector holding the selector token also
+# holds the token. Selectors: Dockerfile.base (common image), compose (variant
+# build), install (harness install stage), VARIANT_IMAGE=agent-env-<variant>
+# (harness image of one variant).
+build_vec_has() { build_vectors | grep -F -- " $1 " | grep -qF -- " $2 "; }
+# build_vec_line <selector>: the position of the first vector holding it.
+build_vec_line() { build_vectors | grep -nF -- " $1 " | head -n 1 | cut -d: -f1; }
 
 # probe_busy <port>: true when a connect on the IPv4 or IPv6 loopback succeeds,
 # the same test launch.sh applies.
@@ -976,7 +1002,23 @@ cell_build() {
     check "build: macOS user builds" test "$RC" -eq 0
     check "build: UID 501 passed" build_has USER_UID=501
     check "build: GID 20 passed" build_has USER_GID=20
-    check "build: compose names the variant" build_has java
+    check "build: compose names the variant" build_vec_has compose java
+    check "build: one common build" test "$(build_vec_count Dockerfile.base)" -eq 1
+    check "build: one compose build" test "$(build_vec_count compose)" -eq 1
+    check "build: one install-stage build" test "$(build_vec_count install)" -eq 1
+    check "build: install stage is tagged as its own image" build_vec_has install claude-env-install:latest
+    check "build: harness build names the install image" build_vec_has VARIANT_IMAGE=agent-env-java INSTALL_IMAGE=claude-env-install
+    check "build: install stage uses the harness Dockerfile" build_vec_has install harness/claude/Dockerfile
+    check "build: one harness build for the variant" test "$(build_vec_count VARIANT_IMAGE=agent-env-java)" -eq 1
+    check "build: harness build uses the harness Dockerfile" build_vec_has VARIANT_IMAGE=agent-env-java harness/claude/Dockerfile
+    check "build: harness build tags the final image" build_vec_has VARIANT_IMAGE=agent-env-java claude-env-java:latest
+    check_not "build: harness build has no --target" build_vec_has VARIANT_IMAGE=agent-env-java --target
+    check "build: single variant does not read the service list" test "$(build_vec_count VARIANT_IMAGE=agent-env-c)" -eq 0
+    check "build: order is common, compose, install, harness" test \
+        "$(build_vec_line Dockerfile.base),$(build_vec_line compose),$(build_vec_line install),$(build_vec_line VARIANT_IMAGE=agent-env-java)" = "1,2,3,4"
+    check "build: cache-buster is the year and month" eval 'build_tokens | grep -Eqx "TRAFILATURA_UA_REFRESH=[0-9]{4}-[0-9]{2}"'
+    check_not "build: no switch, no --no-cache" build_has --no-cache
+    check_not "build: no switch, no --pull" build_has --pull
 
     FAKE_ID_U=0 FAKE_ID_G=0 build
     check "build: root builder succeeds" test "$RC" -eq 0
@@ -993,9 +1035,59 @@ cell_build() {
     check "build: darwin without a variant builds" test "$RC" -eq 0
     check "build: darwin compose gets java" build_has java
     check "build: darwin compose gets java-angular" build_has java-angular
+    check "build: darwin harness image for java" test "$(build_vec_count VARIANT_IMAGE=agent-env-java)" -eq 1
+    check "build: darwin harness image for java-angular" test "$(build_vec_count VARIANT_IMAGE=agent-env-java-angular)" -eq 1
+    check "build: darwin builds no other variant" test "$(build_vec_count VARIANT_IMAGE=agent-env-c)" -eq 0
 
+    # All variants on Linux: the list comes from `compose config --services`
+    # (the fake prints x86, c, java) and is built sorted.
     build
-    check_not "build: linux without a variant names no service" build_has java-angular
+    check "build: all variants builds" test "$RC" -eq 0
+    check "build: compose gets every listed service" eval 'build_vec_has compose c && build_vec_has compose java && build_vec_has compose x86'
+    check_not "build: compose gets no unlisted service" build_vec_has compose java-angular
+    check "build: all variants, one install-stage build" test "$(build_vec_count install)" -eq 1
+    check "build: all variants, one harness build each" test \
+        "$(build_vec_count VARIANT_IMAGE=agent-env-c),$(build_vec_count VARIANT_IMAGE=agent-env-java),$(build_vec_count VARIANT_IMAGE=agent-env-x86)" = "1,1,1"
+    check "build: harness builds are sorted" test \
+        "$(build_vec_line VARIANT_IMAGE=agent-env-c),$(build_vec_line VARIANT_IMAGE=agent-env-java),$(build_vec_line VARIANT_IMAGE=agent-env-x86)" = "4,5,6"
+
+    build --harness pi sometag c
+    check "build: --harness builds" test "$RC" -eq 0
+    check "build: --harness selects the Dockerfile" build_vec_has VARIANT_IMAGE=agent-env-c harness/pi/Dockerfile
+    check "build: --harness and tag name the image" build_vec_has VARIANT_IMAGE=agent-env-c pi-env-c:sometag
+    check "build: tag reaches the harness build" build_vec_has VARIANT_IMAGE=agent-env-c BASE_TAG=sometag
+    check "build: tag reaches the install stage" build_vec_has install BASE_TAG=sometag
+    check "build: --harness and tag name the install image" build_vec_has install pi-env-install:sometag
+    check "build: tag names the common image" build_vec_has Dockerfile.base agent-env-common:sometag
+
+    # A failing or empty service list stops the build before any docker build.
+    FAKE_CONFIG_STATUS=1 build
+    check "build: failing service list refused" test "$RC" -eq 1
+    check "build: failing service list message" err_has "cannot read the variant list"
+    check "build: failing service list precedes every docker build" test ! -e "$BUILD_FILE"
+    FAKE_SERVICES="" build
+    check "build: empty service list refused" test "$RC" -eq 1
+    check "build: empty service list message" err_has "no variants in docker-compose.yml"
+    check "build: empty service list precedes every docker build" test ! -e "$BUILD_FILE"
+
+    # --refresh: no cache on every step except the per-variant harness builds
+    # (they copy from the install image and rebuild when the copied files change); --pull on
+    # the common image only (the later steps build FROM local images).
+    build --refresh latest c
+    check "build: --refresh builds" test "$RC" -eq 0
+    check "build: --refresh, common without cache" build_vec_has Dockerfile.base --no-cache
+    check "build: --refresh, common pulls" build_vec_has Dockerfile.base --pull
+    check "build: --refresh, compose without cache" build_vec_has compose --no-cache
+    check "build: --refresh, install stage without cache" build_vec_has install --no-cache
+    check_not "build: --refresh, harness build keeps the cache" build_vec_has VARIANT_IMAGE=agent-env-c --no-cache
+    check "build: --refresh, --pull on one vector only" test "$(build_vec_count --pull)" -eq 1
+    check "build: --refresh, tag and variant kept" build_vec_has VARIANT_IMAGE=agent-env-c claude-env-c:latest
+
+    build latest c --refresh-harness
+    check "build: --refresh-harness builds" test "$RC" -eq 0
+    check "build: --refresh-harness, install stage without cache" build_vec_has install --no-cache
+    check "build: --refresh-harness, --no-cache on one vector only" test "$(build_vec_count --no-cache)" -eq 1
+    check_not "build: --refresh-harness, no --pull" build_has --pull
 
     FAKE_COMPOSE_STATUS=1 build
     check "build: missing compose plugin refused" test "$RC" -eq 1
@@ -1008,6 +1100,8 @@ cell_build() {
     build -h
     check "build: -h exits 1" test "$RC" -eq 1
     check "build: usage explains the single positional" err_has "./build.sh java builds every variant with tag java"
+    check "build: usage names --refresh" err_has "--refresh: Rebuild the common image, the variants and the harness install without the build cache"
+    check "build: usage names --refresh-harness" err_has "--refresh-harness: Re-run only the harness install"
 }
 
 # The lint must pass on the tree and must fail, naming file:line, on a scratch

@@ -19,13 +19,14 @@ warn() { echo "  Warning: $*" >&2; }
 # require_harness: the guard and path constants shared by init-workspace.sh and
 # mcp-reregister.sh. HARNESS is image ENV set by harness/<name>/Dockerfile and
 # harness.sh is the hook file that Dockerfile stages; both are absent in the
-# harness-free agent-env-common image, which cannot start a session. Reads
-# TEMPLATE_DIR from the caller; sets the constants the harness hooks read and
+# harness-free agent-env-common and agent-env-<variant> images, which cannot
+# start a session. Reads TEMPLATE_DIR from the caller; sets the constants the
+# harness hooks read and
 # PERSIST_DIR, the single source of every state-folder path.
 require_harness() {
     if [ -z "${HARNESS:-}" ] || [ ! -f "$TEMPLATE_DIR/harness.sh" ]; then
         echo "Error: no agent harness in this image (HARNESS unset or $TEMPLATE_DIR/harness.sh missing)." >&2
-        echo "  agent-env-common has no harness; run a <harness>-env-<variant> image, built with ./build.sh --harness <name>." >&2
+        echo "  agent-env-common and agent-env-<variant> have no harness; run a <harness>-env-<variant> image, built with ./build.sh --harness <name>." >&2
         exit 1
     fi
     WORKSPACE_DIR="/workspace"

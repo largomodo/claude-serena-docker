@@ -8,10 +8,13 @@
 # directory chowned to a foreign UID belongs to a subuid on a rootless daemon
 # and cannot be touched from the host.
 # Branches covered (one section_* function each): unchanged, remap, root mode,
-# environment, decision order, Darwin, errors, git, performance; --builds,
+# environment, decision order, Darwin, errors, git, performance, layout; --builds,
 # --java and --image-dev add the optional sections. Built images are required.
+# The layout section checks what harness/<name>/Dockerfile copies onto the
+# variant image: owners, the CLI link and the shared variant layers.
 # Usage: tests/entrypoint-remap.sh [--harness <name>] [--builds] [--java] [--image-dev]
-#   default run: images <harness>-env-c
+#   default run: images <harness>-env-c (and agent-env-c for the shared-layer
+#                check of the layout section, skipped if absent)
 #   --builds:    Dockerfile.base user creation for several builder IDs
 #   --java:      remapped <harness>-env-java (read access to the root-owned trees)
 #   --image-dev: image-dev under a remap (inner daemon starts)
@@ -327,6 +330,65 @@ ep_unchanged_501() {
     out_has "unchanged (uid 501)"
 }
 
+# in_image <command>: runs a shell command in the c image as its default user,
+# without the entrypoint; sets RC and OUT.
+in_image() {
+    OUT=$(docker run --rm --entrypoint bash "$IMG_C" -c "$1" 2>&1)
+    RC=$?
+}
+
+# What the harness Dockerfile's final stage puts on the variant image. The
+# destination directory and missing parents of a COPY --from are root-owned
+# and a link given as its source becomes a regular file, and neither shows in
+# root mode, so the owners and the link are read directly.
+section_layout() {
+    local uid variant_layers image_layers
+    uid=$(docker run --rm --entrypoint id "$IMG_C" -u 2>/dev/null)
+    in_image '$HARNESS_CMD --version >/dev/null && echo version-ok'
+    check "layout: \$HARNESS_CMD --version runs as the image user" out_has version-ok
+    in_image 'echo "harness=$HARNESS"'
+    check "layout: HARNESS names the harness" out_has "harness=$HARNESS"
+    case "$HARNESS" in
+        claude)
+            in_image 'stat -c "%u %n" ~/.local ~/.local/bin ~/.local/share ~/.local/state'
+            check "layout: ~/.local and its three directories belong to the image user" test \
+                "$(printf '%s\n' "$OUT" | grep -c "^$uid ")" -eq 4
+            in_image 'l=~/.local/bin/claude; test -L "$l" && t=$(readlink -f "$l") && test -f "$t" && stat -c "target-owner=%u" "$t"'
+            check "layout: ~/.local/bin/claude is a link to a root-owned binary" out_has "target-owner=0"
+            in_image 'find ~/.local/share/claude ! -uid 0 | wc -l'
+            check "layout: nothing under ~/.local/share/claude belongs to the image user" test "$(out_last)" = 0
+            in_image 'find ~/.local -type f -size +100M | wc -l'
+            check "layout: the binary is present once" test "$(out_last)" = 1
+            ;;
+        pi|codex)
+            in_image 'l=/usr/local/bin/$HARNESS_CMD; test -L "$l" && t=$(readlink -f "$l") && case "$t" in /usr/local/lib/node_modules/*) stat -c "target-owner=%u" "$t" ;; esac'
+            check "layout: /usr/local/bin/$HARNESS is a link into the root-owned package" out_has "target-owner=0"
+            ;;
+        opencode)
+            in_image 'stat -c "%F %u" /usr/local/bin/opencode'
+            check "layout: /usr/local/bin/opencode is a root-owned regular file" test "$(out_last)" = "regular file 0"
+            in_image 'stat -c "%u %n" /etc/opencode ~/.config ~/.config/opencode ~/.local ~/.local/share ~/.local/share/opencode ~/.local/state ~/.local/state/opencode'
+            check "layout: /etc/opencode, the mount targets and their parents belong to the image user" test \
+                "$(printf '%s\n' "$OUT" | grep -c "^$uid ")" -eq 8
+            ;;
+    esac
+    if [ "$HARNESS" = codex ]; then
+        in_image 'stat -c "%u" /etc/codex; echo "file=$CODEX_REQUIREMENTS_FILE"'
+        check "layout: /etc/codex belongs to the image user" test "$(printf '%s\n' "$OUT" | head -n 1)" = "$uid"
+        check "layout: CODEX_REQUIREMENTS_FILE is under /etc/codex" out_has "file=/etc/codex/requirements.toml"
+    fi
+    # The variant layers are stored once for all harnesses only while the
+    # harness image sits on the current agent-env-c; after a variant rebuild
+    # the harness has to be rebuilt too (docs/building.md).
+    if ! docker image inspect agent-env-c:latest >/dev/null 2>&1; then
+        echo "SKIP: layout: shared variant layers (agent-env-c:latest not built)" >&2
+        return
+    fi
+    variant_layers=$(docker image inspect --format '{{range .RootFS.Layers}}{{println .}}{{end}}' agent-env-c:latest)
+    image_layers=$(docker image inspect --format '{{range .RootFS.Layers}}{{println .}}{{end}}' "$IMG_C" | head -n "$(printf '%s\n' "$variant_layers" | wc -l)")
+    check "layout: $IMG_C starts with every layer of agent-env-c:latest" test "$variant_layers" = "$image_layers"
+}
+
 section_java() {
     local img="${HARNESS}-env-java:latest"
     project java 1234
@@ -360,6 +422,7 @@ section_darwin
 section_errors
 section_git
 section_performance
+section_layout
 if [ "$DO_BUILDS" = true ]; then section_builds; fi
 if [ "$DO_JAVA" = true ]; then section_java; fi
 if [ "$DO_IMAGE_DEV" = true ]; then section_image_dev; fi

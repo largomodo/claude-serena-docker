@@ -23,7 +23,7 @@
 # Named for the device it serves. The toolchain itself (sunxi-tools plus the
 # bare-metal ARM toolchain and disk tools) fits any F1C100S device with a
 # USB mass-storage disk, and --usb-disk takes any USB ID.
-ARG BASE_IMAGE=claude-env-base
+ARG BASE_IMAGE=agent-env-common
 ARG BASE_TAG=latest
 FROM ${BASE_IMAGE}:${BASE_TAG}
 

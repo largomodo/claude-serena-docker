@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=claude-env-base
+ARG BASE_IMAGE=agent-env-common
 ARG BASE_TAG=latest
 FROM ${BASE_IMAGE}:${BASE_TAG}
 
@@ -17,8 +17,9 @@ RUN curl -fsSL https://get.docker.com | sh && \
     apt-get install -y --no-install-recommends docker-compose-plugin && \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
-# Non-recursive chown: ~/.local/share/claude is root-owned and must stay so, or
-# a UID remap would copy the claude binary.
+# mkdir -p as root creates ~/.local and ~/.local/share root-owned; they are
+# handed to codeuser so the rootless daemon and the harness, which adds its own
+# entries under ~/.local later, can write there.
 RUN echo "codeuser:100000:65536" >> /etc/subuid && \
     echo "codeuser:100000:65536" >> /etc/subgid && \
     mkdir -p /home/codeuser/.local/share/docker && \

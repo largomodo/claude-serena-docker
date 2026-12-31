@@ -56,8 +56,9 @@ fi
 harness_provision
 
 # 2a'. Model provider. CLAUDE_ENV_PROVIDER comes from launch.sh; the image's
-# CLAUDE_ENV_DEFAULT_PROVIDER serves a container started without it (claude
-# and pi images only), so a codex container never starts unrouted. A
+# CLAUDE_ENV_DEFAULT_PROVIDER serves a container started without it (claude,
+# pi and opencode images; codex sets none), so a codex container never starts
+# unrouted. A
 # plain call to provider_container_provision, like harness_provision, so a
 # failing command ends the launch.
 provider="${CLAUDE_ENV_PROVIDER:-${CLAUDE_ENV_DEFAULT_PROVIDER:-}}"

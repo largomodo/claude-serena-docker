@@ -35,7 +35,7 @@
 # board: the core also builds for Uno, Mega and Pro Mini, so a
 # board-specific name would stop matching the image the moment a
 # different AVR board is plugged in.
-ARG BASE_IMAGE=claude-env-base
+ARG BASE_IMAGE=agent-env-common
 ARG BASE_TAG=latest
 FROM ${BASE_IMAGE}:${BASE_TAG}
 

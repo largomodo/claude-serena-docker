@@ -11,6 +11,14 @@ A launch without `--provider` uses the harness default. When `<state folder>/.cl
 ## launch.sh refuses: image label missing or different
 Each harness image carries `LABEL claude-env.provider-api=1` and `launch.sh` holds the same number (`PROVIDER_API`). A different value, or a missing label on a non-default provider, stops the launch with the rebuild command; images built before the provider mechanism need one rebuild (`./build.sh --harness <name>`).
 
+## Container exits: "no agent harness in this image"
+
+You started `agent-env-common` or `agent-env-<variant>`, which carry no harness (a `docker compose build` run by hand produces only those). Launch `<harness>-env-<variant>`; build it with `./build.sh --harness <name> <tag> <variant>`.
+
+## Build fails: "pull access denied" for `agent-env-...` or `<name>-env-install`
+
+These images exist only locally and `build.sh` builds them in order. A `docker build -f harness/<name>/Dockerfile` or `docker compose build` run by hand needs the lower images under the same tag. Use `./build.sh`; the order it follows is in [building.md](building.md#build-steps).
+
 ## Container exits: "no model provider selected"
 The image has no default provider (codex) and the container was started without `CLAUDE_ENV_PROVIDER`, for example by plain `docker run`. Start it with `./launch.sh --harness <name> --provider <name> <variant> <dir>`.
 
