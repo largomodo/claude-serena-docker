@@ -7,7 +7,14 @@
 # checksum sidecar for the release zip, so the digest is a pinned argument
 # and an empty one fails here before any download.
 # Callers run it as `bash install-ghidra.sh ...` (see install-jdk.sh for why).
-# Result: /opt/ghidra owned by codeuser, analyzeHeadless on PATH. A RUN
+# Result: /opt/ghidra root-owned and world-readable, analyzeHeadless on PATH.
+# Nothing has to write there at runtime: Ghidra keeps its settings, caches and
+# compiled scripts under the user's home and /var/tmp, projects live in
+# /workspace, and the .sla.lock files it would create next to the precompiled
+# language files are skipped without an error on a read-only tree (checked
+# with analyzeHeadless and REA on 12.2). A codeuser-owned tree would be
+# re-owned, and so copied (about 0.9 GB), by every UID remap at launch.
+# Dockerfile.snes adds a codeuser-owned Ghidra/Scripts directory. A RUN
 # process cannot change image ENV, so the caller sets GHIDRA_INSTALL_DIR
 # itself (REA's Ghidra provider reads it; nothing else needs it).
 # REA admits Ghidra 12.2 and later 12.x minors (its bridge does not compile
@@ -37,4 +44,5 @@ unzip -q /tmp/ghidra.zip -d /opt
 mv "/opt/ghidra_${GHIDRA_VERSION}_PUBLIC" /opt/ghidra
 rm /tmp/ghidra.zip
 ln -s /opt/ghidra/support/analyzeHeadless /usr/local/bin/analyzeHeadless
-chown -R codeuser:codeuser /opt/ghidra
+chown -R root:root /opt/ghidra
+chmod -R a+rX,go-w /opt/ghidra

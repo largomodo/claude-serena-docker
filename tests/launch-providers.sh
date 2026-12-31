@@ -1000,8 +1000,10 @@ cell_darwin() {
 cell_build() {
     FAKE_UNAME=Darwin FAKE_ID_U=501 FAKE_ID_G=20 build latest java
     check "build: macOS user builds" test "$RC" -eq 0
-    check "build: UID 501 passed" build_has USER_UID=501
-    check "build: GID 20 passed" build_has USER_GID=20
+    check "build: UID 501 passed to the common build" build_vec_has Dockerfile.base USER_UID=501
+    check "build: GID 20 passed to the common build" build_vec_has Dockerfile.base USER_GID=20
+    check "build: user IDs go to the common build only" test "$(build_vec_count USER_UID=501)" -eq 1
+    check_not "build: no BASE_IMAGE arg is passed" eval 'build_tokens | grep -q "^BASE_IMAGE="'
     check "build: compose names the variant" build_vec_has compose java
     check "build: one common build" test "$(build_vec_count Dockerfile.base)" -eq 1
     check "build: one compose build" test "$(build_vec_count compose)" -eq 1
@@ -1022,8 +1024,8 @@ cell_build() {
 
     FAKE_ID_U=0 FAKE_ID_G=0 build
     check "build: root builder succeeds" test "$RC" -eq 0
-    check "build: UID 0 becomes 1000" build_has USER_UID=1000
-    check "build: GID 0 becomes 1000" build_has USER_GID=1000
+    check "build: UID 0 becomes 1000" build_vec_has Dockerfile.base USER_UID=1000
+    check "build: GID 0 becomes 1000" build_vec_has Dockerfile.base USER_GID=1000
     check_not "build: no UID 0 left" build_has USER_UID=0
 
     FAKE_UNAME=Darwin build latest c

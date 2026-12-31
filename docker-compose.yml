@@ -2,7 +2,8 @@
 # Runtime configuration (volumes, ports, environment) is handled by launch.sh.
 #
 # The services build the harness-free images agent-env-<variant>:<tag> FROM
-# agent-env-common; build.sh exports BASE_TAG. build.sh then puts a harness on
+# agent-env-common:<tag>; build.sh exports BASE_TAG. The user IDs are not
+# passed here: Dockerfile.base creates codeuser, and the variants inherit it. build.sh then puts a harness on
 # top of each (harness/<name>/Dockerfile -> <harness>-env-<variant>). An image
 # built with `docker compose build` alone has no harness and cannot be launched.
 #
@@ -73,9 +74,6 @@ services:
       dockerfile: Dockerfile.java
       args:
         <<: *java-toolchain
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-java:${BASE_TAG:-latest}
 
@@ -84,9 +82,6 @@ services:
       context: .
       dockerfile: Dockerfile.c
       args:
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-c:${BASE_TAG:-latest}
 
@@ -95,9 +90,6 @@ services:
       context: .
       dockerfile: Dockerfile.c-pico
       args:
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-c-pico:${BASE_TAG:-latest}
 
@@ -108,9 +100,6 @@ services:
       context: .
       dockerfile: Dockerfile.c-kmod
       args:
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-c-kmod:${BASE_TAG:-latest}
 
@@ -120,9 +109,6 @@ services:
       dockerfile: Dockerfile.x86
       args:
         <<: [*ghidra-toolchain, *rea-toolchain]
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-x86:${BASE_TAG:-latest}
 
@@ -139,9 +125,6 @@ services:
         # no longer needs a patch.
         SNES_LOADER_REF: "v0.1.0"
         GHIDRA_65816_REF: "v0.1.0"
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-snes:${BASE_TAG:-latest}
 
@@ -151,9 +134,6 @@ services:
       dockerfile: Dockerfile.68k
       args:
         <<: [*ghidra-toolchain, *rea-toolchain]
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-68k:${BASE_TAG:-latest}
 
@@ -162,9 +142,6 @@ services:
       context: .
       dockerfile: Dockerfile.image-dev
       args:
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-image-dev:${BASE_TAG:-latest}
 
@@ -177,9 +154,6 @@ services:
       dockerfile: Dockerfile.java-docker
       args:
         <<: *java-toolchain
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-java-docker:${BASE_TAG:-latest}
 
@@ -204,9 +178,6 @@ services:
         # Full-version pin means Node security patches require a manual bump
         # here (and of REA_NODE_VERSION for x86, 68k and android); apt Node in
         # the remaining variants tracks Ubuntu's security updates automatically.
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-java-angular:${BASE_TAG:-latest}
 
@@ -230,9 +201,6 @@ services:
       args:
         FREEROUTING_VERSION: "2.6.0"
         FREEROUTING_SHA256: "a2929fe37767a71d119f52ac99a1615a9aa2b0538742fa514ddafd72a7785729"
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-kicad:${BASE_TAG:-latest}
 
@@ -242,9 +210,6 @@ services:
       context: .
       dockerfile: Dockerfile.gowin
       args:
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-gowin:${BASE_TAG:-latest}
 
@@ -265,9 +230,6 @@ services:
         # currently serves, so the core version can drift silently between
         # rebuilds.
         ARDUINO_AVR_CORE_VERSION: "1.8.8"
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-arduino:${BASE_TAG:-latest}
 
@@ -278,9 +240,6 @@ services:
       context: .
       dockerfile: Dockerfile.fnirsi1013d
       args:
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-fnirsi1013d:${BASE_TAG:-latest}
 
@@ -365,8 +324,5 @@ services:
         CPP2IL_SHA256: "526998e593c52c029c5a6215c5c6c9f9d963706bfc409fc9ff80a95c4c500349"
         IL2CPPDUMPER_VERSION: "6.7.46"
         IL2CPPDUMPER_SHA256: "c7f365347ce6bd816cdf774830e44ac46aea59c391c94f388605667394d6aba2"
-        USER_UID: ${USER_UID:-1000}
-        USER_GID: ${USER_GID:-1000}
-        BASE_IMAGE: agent-env-common
         BASE_TAG: ${BASE_TAG:-latest}
     image: agent-env-android:${BASE_TAG:-latest}

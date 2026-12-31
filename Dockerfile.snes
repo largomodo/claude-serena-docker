@@ -1,6 +1,5 @@
-ARG BASE_IMAGE=agent-env-common
 ARG BASE_TAG=latest
-FROM ${BASE_IMAGE}:${BASE_TAG}
+FROM agent-env-common:${BASE_TAG}
 
 USER root
 
@@ -55,6 +54,10 @@ ENV PATH="${JAVA_HOME}/bin:${PATH}"
 RUN bash /usr/local/share/claude-env/install/install-ghidra.sh "${GHIDRA_VERSION}" "${GHIDRA_DATE}" "${GHIDRA_SHA256}"
 
 # Build SNES/65816 toolchain: loader extension + processor module + Sleigh compilation.
+# /opt/ghidra stays root-owned (install-ghidra.sh), and so do the two modules
+# added here, set in this same RUN: a chown in a later layer would store the
+# tree a second time. Only Ghidra/Scripts, the script path snes-analyze uses,
+# is codeuser-owned, so scripts can be added or replaced at runtime.
 # Nested SnesLoader extraction guard prevents double-nesting on re-run.
 # The 65816.cspec patch: Ghidra 12.1 and later dropped the `type` attribute of
 # <prototype> from compiler_spec.rxg, and ghidra-65816 v0.1.0 (written for
@@ -100,11 +103,12 @@ RUN set -eux; \
     grep -q ' type="unknown"' "$CSPEC" || { echo "ERROR: 65816.cspec no longer carries type=\"unknown\" -- upstream fixed it; drop this sed patch from Dockerfile.snes"; exit 1; }; \
     sed -i 's/ type="unknown"//' "$CSPEC"; \
     /opt/ghidra/support/sleigh /opt/ghidra/Ghidra/Processors/65816/data/languages/65816.slaspec; \
-    mkdir -p /opt/ghidra/Ghidra/Scripts; \
     rm -rf /tmp/ghidra-snes-loader /tmp/ghidra-65816 /root/.gradle \
-           /opt/ghidra/Ghidra/Processors/65816/.git
-
-RUN chown -R codeuser:codeuser /opt/ghidra
+           /opt/ghidra/Ghidra/Processors/65816/.git; \
+    chown -R root:root /opt/ghidra/Ghidra/Extensions/SnesLoader /opt/ghidra/Ghidra/Processors/65816; \
+    chmod -R a+rX,go-w /opt/ghidra/Ghidra/Extensions/SnesLoader /opt/ghidra/Ghidra/Processors/65816; \
+    mkdir -p /opt/ghidra/Ghidra/Scripts; \
+    chown codeuser:codeuser /opt/ghidra/Ghidra/Scripts
 
 RUN uv pip install --python /opt/cli-tools/.venv/bin/python capstone pefile
 
@@ -112,9 +116,9 @@ COPY resources/snippets/shared/dis16.sh /usr/local/bin/dis16
 COPY resources/snippets/shared/r216.sh /usr/local/bin/r216
 COPY resources/snippets/shared/dump16.sh /usr/local/bin/dump16
 COPY resources/snippets/snes/snes-analyze.sh /usr/local/bin/snes-analyze
-COPY resources/snippets/snes/SetSnesRegisters.java /opt/ghidra/Ghidra/Scripts/SetSnesRegisters.java
-COPY resources/snippets/snes/SeedSnesVectors.java /opt/ghidra/Ghidra/Scripts/SeedSnesVectors.java
-COPY resources/snippets/snes/DumpInfo.java /opt/ghidra/Ghidra/Scripts/DumpInfo.java
+COPY --chown=codeuser:codeuser resources/snippets/snes/SetSnesRegisters.java /opt/ghidra/Ghidra/Scripts/SetSnesRegisters.java
+COPY --chown=codeuser:codeuser resources/snippets/snes/SeedSnesVectors.java /opt/ghidra/Ghidra/Scripts/SeedSnesVectors.java
+COPY --chown=codeuser:codeuser resources/snippets/snes/DumpInfo.java /opt/ghidra/Ghidra/Scripts/DumpInfo.java
 RUN chmod +x /usr/local/bin/dis16 /usr/local/bin/r216 /usr/local/bin/dump16 /usr/local/bin/snes-analyze
 
 # Binary-analysis variants create no Serena project (init-workspace.sh exits

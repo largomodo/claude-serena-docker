@@ -10,9 +10,8 @@
 # concat RUN is last, after USER and every ENV, so it validates the variant's
 # complete environment (the harness layers come later and add no sheet-listed
 # tool or variable).
-ARG BASE_IMAGE=agent-env-common
 ARG BASE_TAG=latest
-FROM ${BASE_IMAGE}:${BASE_TAG}
+FROM agent-env-common:${BASE_TAG}
 
 USER root
 

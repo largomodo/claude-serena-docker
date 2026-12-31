@@ -59,9 +59,8 @@
 #   Not baked: stock figures are as of the catalog date, so a frozen copy would
 #   present old stock as live. Freshness is the agent's check (kicad-notes.md).
 
-ARG BASE_IMAGE=agent-env-common
 ARG BASE_TAG=latest
-FROM ${BASE_IMAGE}:${BASE_TAG}
+FROM agent-env-common:${BASE_TAG}
 
 USER root
 

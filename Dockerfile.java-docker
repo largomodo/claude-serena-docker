@@ -1,6 +1,5 @@
-ARG BASE_IMAGE=agent-env-common
 ARG BASE_TAG=latest
-FROM ${BASE_IMAGE}:${BASE_TAG}
+FROM agent-env-common:${BASE_TAG}
 
 # Merges the java variant's toolchain with image-dev's rootless Docker-in-Docker
 # so Quarkus container workflows (Testcontainers, Dev Services, image builds) run

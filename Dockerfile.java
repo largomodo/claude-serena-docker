@@ -1,6 +1,5 @@
-ARG BASE_IMAGE=agent-env-common
 ARG BASE_TAG=latest
-FROM ${BASE_IMAGE}:${BASE_TAG}
+FROM agent-env-common:${BASE_TAG}
 
 USER root
 

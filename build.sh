@@ -160,8 +160,9 @@ fi
 COMMON_IMAGE="agent-env-common"
 INSTALL_IMAGE="${HARNESS}-env-install"
 
-# The image's codeuser gets the builder's IDs (Dockerfile.base creates the
-# user), so the builder needs no remap at launch. 0 is replaced: a root-owned codeuser would defeat the entrypoint's
+# The image's codeuser gets the builder's IDs, so the builder needs no remap at
+# launch. They go to the common build only: Dockerfile.base creates the user,
+# and every later image inherits it. 0 is replaced: a root-owned codeuser would defeat the entrypoint's
 # remap and root-mode decisions (a root builder gets the stock 1000).
 USER_UID=$(id -u)
 USER_GID=$(id -g)
@@ -234,8 +235,6 @@ export BASE_TAG="$TAG"
 echo "Building variant image(s) without a harness: ${VARIANT_LIST[*]}"
 docker compose build \
     "${VARIANT_FLAGS[@]}" \
-    --build-arg USER_UID="$USER_UID" \
-    --build-arg USER_GID="$USER_GID" \
     "${VARIANT_LIST[@]}"
 
 # The install stage is built once, as an image of its own; every per-variant

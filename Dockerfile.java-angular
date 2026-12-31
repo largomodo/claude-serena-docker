@@ -1,6 +1,5 @@
-ARG BASE_IMAGE=agent-env-common
 ARG BASE_TAG=latest
-FROM ${BASE_IMAGE}:${BASE_TAG}
+FROM agent-env-common:${BASE_TAG}
 
 # Merges the java variant's toolchain with the Angular CLI for fullstack
 # Angular+Java work (ng serve on 4200 proxying /api to a backend on 8080).
